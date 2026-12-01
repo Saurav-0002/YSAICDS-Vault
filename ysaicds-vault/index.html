@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- Critical: Apply theme BEFORE render to prevent flash -->
+  <script>
+    (function() {
+      var saved = localStorage.getItem('ysaicds_theme');
+      var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+  
+  <script>
+    window.addEventListener('error', function(e) {
+      if (e.message === 'Script error.' && (!e.filename || e.filename === '')) {
+        console.warn('Suppressed benign cross-origin script error:', e);
+        return;
+      }
+      var errStr = ((e.message || '') + ' ' + (e.filename || '') + ' ' + (e.error ? e.error.stack : '')).toLowerCase();
+      if (errStr.includes('failed to fetch') || errStr.includes('tesseract') || errStr.includes('networkerror') || errStr.includes('load failed') || errStr.includes('script error')) {
+        console.warn('Suppressed non-fatal external fetch/worker error:', e);
+        return;
+      }
+      const errorDiv = document.createElement('div');
+      errorDiv.style.position = 'fixed';
+      errorDiv.style.top = '0';
+      errorDiv.style.left = '0';
+      errorDiv.style.right = '0';
+      errorDiv.style.background = '#fee2e2';
+      errorDiv.style.color = '#ef4444';
+      errorDiv.style.borderBottom = '2px solid #ef4444';
+      errorDiv.style.padding = '0.75rem 1rem';
+      errorDiv.style.zIndex = '99999';
+      errorDiv.style.fontFamily = 'monospace';
+      errorDiv.style.fontSize = '13px';
+      errorDiv.style.whiteSpace = 'pre-wrap';
+      errorDiv.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;"><strong>Runtime Error: ' + (e.message || 'Unknown') + '</strong><button onclick="this.parentElement.parentElement.remove()" style="background:none;border:none;font-weight:bold;cursor:pointer;color:#ef4444;font-size:18px;line-height:1;">&times;</button></div>File: ' + (e.filename || 'Unknown') + '\nLine: ' + e.lineno + ':' + e.colno + '\nStack:\n' + (e.error ? e.error.stack : 'N/A');
+      document.body.appendChild(errorDiv);
+    });
+    window.addEventListener('unhandledrejection', function(e) {
+      var reasonStr = (e.reason ? ((e.reason.message || e.reason) + ' ' + (e.reason.stack || '')) : '').toLowerCase();
+      if (reasonStr.includes('failed to fetch') || reasonStr.includes('tesseract') || reasonStr.includes('networkerror') || reasonStr.includes('load failed')) {
+        console.warn('Suppressed non-fatal rejection:', e);
+        return;
+      }
+      const errorDiv = document.createElement('div');
+      errorDiv.style.position = 'fixed';
+      errorDiv.style.top = '0';
+      errorDiv.style.left = '0';
+      errorDiv.style.right = '0';
+      errorDiv.style.background = '#fee2e2';
+      errorDiv.style.color = '#ef4444';
+      errorDiv.style.borderBottom = '2px solid #ef4444';
+      errorDiv.style.padding = '1rem';
+      errorDiv.style.zIndex = '99999';
+      errorDiv.style.fontFamily = 'monospace';
+      errorDiv.style.fontSize = '14px';
+      errorDiv.style.whiteSpace = 'pre-wrap';
+      errorDiv.innerText = 'Promise Rejection: ' + (e.reason ? (e.reason.message || e.reason) : 'Unknown reason') + '\nStack:\n' + (e.reason && e.reason.stack ? e.reason.stack : 'N/A');
+      document.body.appendChild(errorDiv);
+    });
+  </script>
+  
+  <!-- SEO Elements -->
+  <title>YSAICDS Vault - Department Information & Document Management System</title>
+  <meta name="description" content="YSAICDS Vault is a secure, role-based records and document management system for the Yogananda School of AI, Computer and Data Sciences, Shoolini University.">
+  
+  <!-- CDNs for Styling, Typography, and Excel Parsing -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer">
+  
+  <!-- Custom Stylesheet -->
+  <link rel="stylesheet" href="css/style.css?v=23">
+
+  <!-- Preload PDF.js for instant offline in-browser document parsing -->
+  <script src="js/vendor/pdf.min.js"></script>
+</head>
+<body>
+  
+  <!-- Accessible hidden H1 for SEO validation -->
+  <h1 class="d-none">YSAICDS Vault - Shoolini University Records Management</h1>
+
+  <!-- Single Page Application Root mount -->
+  <div id="app-root">
+    <!-- Full-page loader during IndexedDB initialization -->
+    <div class="flex align-center justify-center" style="min-height: 100vh; flex-direction: column; gap: 1rem; background-color: #fafbfc;">
+      <i class="fas fa-spinner fa-spin" style="font-size: 3rem; color: #1e3a8a;"></i>
+      <span style="font-family: 'Outfit', sans-serif; font-size: 1.1rem; color: #6b7280; font-weight: 500;">Loading YSAICDS Vault...</span>
+    </div>
+  </div>
+
+  <!-- Global Toasts Stack container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- ES Module script initialization -->
+  <script type="module" src="js/app.js?v=44"></script>
+
+</body>
+</html>
