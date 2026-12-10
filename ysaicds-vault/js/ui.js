@@ -1,5 +1,6 @@
 // YSAICDS Vault - UI Render Engine
-import { VaultDB, hashPassword } from './db.js?v=43';
+import { VaultDB, hashPassword } from './db.js?v=46';
+import { VaultStorage } from './storage.js?v=1';
 
 function loadScript(url) {
   return new Promise((resolve, reject) => {
@@ -17,7 +18,7 @@ function loadScript(url) {
     document.head.appendChild(script);
   });
 }
-import { Auth } from './auth.js';
+import { Auth } from './auth.js?v=45';
 import { ExcelEngine, SCHEMAS } from './excel.js?v=21';
 import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=42';
 
@@ -85,219 +86,211 @@ window.viewDocByKey   = function(key) { const e = window._vaultDocCache[key]; if
 window.printDocByKey  = function(key) { const e = window._vaultDocCache[key]; if (e) window.printDocument(e.fileData, e.fileName); };
 window.downloadDocByKey = function(key) { const e = window._vaultDocCache[key]; if (e) window.downloadDocument(e.fileData, e.fileName); };
 
-// 1. Show Document: Open the document in an in-app viewer
-window.viewDocument = function(fileData, fileName) {
+// 1. Show Document: Open the document in an in-app viewer (supports inline Base64 & private Supabase Storage)
+window.viewDocument = async function(fileData, fileName = 'Document') {
   if (!fileData) {
     alert('Document data is empty or invalid.');
     return;
   }
-  
-  let normalizedData = fileData;
-  if (!fileData.startsWith('data:')) {
-    if (fileData.startsWith('JVBERi')) {
-      normalizedData = 'data:application/pdf;base64,' + fileData;
-    } else if (fileData.startsWith('iVBORw0KGgo')) {
-      normalizedData = 'data:image/png;base64,' + fileData;
-    } else {
-      normalizedData = 'data:image/jpeg;base64,' + fileData;
+
+  try {
+    const blob = await VaultStorage.resolveToBlob(fileData);
+    if (!blob) {
+      alert('Failed to parse document data.');
+      return;
     }
-  }
 
-  const blob = dataURLtoBlob(normalizedData);
-  if (!blob) {
-    alert('Failed to parse document data.');
-    return;
-  }
-  
-  const blobUrl = URL.createObjectURL(blob);
-  const isImage = blob.type.startsWith('image/');
-  const isPDF = blob.type === 'application/pdf';
+    const blobUrl = URL.createObjectURL(blob);
+    const isImage = blob.type.startsWith('image/');
+    const isPDF = blob.type === 'application/pdf';
 
-  let viewerHtml = '';
-  if (isImage) {
-    viewerHtml = `
-      <div class="flex flex-column align-center justify-center p-3 gap-3" style="background-color: var(--background); border-radius: var(--radius-md);">
-        <div class="flex gap-2 align-center justify-center p-2 flex-wrap" style="background-color: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); width: 100%;">
-          <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); const zoom = Math.max(0.4, parseFloat(img.dataset.zoom) - 0.2); img.dataset.zoom = zoom; img.style.transform = 'scale(' + zoom + ') rotate(' + img.dataset.rotate + 'deg)';" title="Zoom Out">
-            <i class="fas fa-search-minus"></i> Zoom Out
-          </button>
-          <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); img.dataset.zoom = '1'; img.dataset.rotate = '0'; img.style.transform = 'scale(1) rotate(0deg)';" title="Reset">
-            Reset
-          </button>
-          <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); const zoom = parseFloat(img.dataset.zoom) + 0.2; img.dataset.zoom = zoom; img.style.transform = 'scale(' + zoom + ') rotate(' + img.dataset.rotate + 'deg)';" title="Zoom In">
-            <i class="fas fa-search-plus"></i> Zoom In
-          </button>
-          <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); const rot = (parseInt(img.dataset.rotate) + 90) % 360; img.dataset.rotate = rot; img.style.transform = 'scale(' + img.dataset.zoom + ') rotate(' + rot + 'deg)';" title="Rotate">
-            <i class="fas fa-redo"></i> Rotate
-          </button>
-          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('view-img-container').requestFullscreen ? document.getElementById('view-img-container').requestFullscreen() : null;" title="Fullscreen">
-            <i class="fas fa-expand"></i> Fullscreen
-          </button>
-          <button class="btn btn-primary btn-sm" onclick="window.printDocument('${normalizedData.replace(/'/g, "\\'")}', '${fileName.replace(/'/g, "\\'")}')" title="Print">
-            <i class="fas fa-print"></i> Print
-          </button>
-        </div>
-        
-        <div id="view-img-container" class="flex align-center justify-center overflow-auto" style="max-height: 480px; width: 100%; min-height: 250px; background-color: #f1f5f9; border-radius: var(--radius-sm); border: 1px solid var(--border);">
-          <img id="view-zoom-img" src="${normalizedData}" data-zoom="1" data-rotate="0" style="max-width: 100%; transition: transform 0.2s ease; transform-origin: center center;" />
-        </div>
-      </div>
-    `;
-    } else if (isPDF) {
-      // Open PDF in a new browser tab/window
+    if (isPDF) {
       window.open(blobUrl, '_blank');
       return;
-    } else {
-    viewerHtml = `
-      <div class="text-center p-5 flex flex-column align-center justify-center gap-3">
-        <i class="fas fa-file-alt text-muted" style="font-size: 5rem;"></i>
-        <h3>Document Viewer</h3>
-        <p class="text-muted" style="max-width: 360px; margin: 0 auto;">In-app previews are supported for PDFs and Images. For other document formats, please download or print the file directly.</p>
-        <div class="flex gap-2 justify-center" style="margin-top: 1rem;">
-          <button class="btn btn-secondary" onclick="window.printDocument('${normalizedData.replace(/'/g, "\\'")}', '${fileName.replace(/'/g, "\\'")}')">
-            <i class="fas fa-print"></i> Print Document
-          </button>
-          <button class="btn btn-primary" onclick="window.downloadDocument('${normalizedData.replace(/'/g, "\\'")}', '${fileName.replace(/'/g, "\\'")}')">
-            <i class="fas fa-download"></i> Download Original
-          </button>
-        </div>
-      </div>
-    `;
-  }
-
-  const modal = document.getElementById('app-modal');
-  if (modal) {
-    document.getElementById('modal-title-text').innerText = fileName;
-    document.getElementById('modal-body-content').innerHTML = viewerHtml;
-    modal.classList.remove('d-none');
-    modal.classList.add('active');
-
-    const closeBtn = document.getElementById('modal-close-icon') || modal.querySelector('.close-modal');
-    if (closeBtn) {
-      closeBtn.onclick = () => {
-        modal.classList.remove('active');
-        URL.revokeObjectURL(blobUrl);
-      };
     }
-  } else {
-    alert('Document modal element is missing in page.');
+
+    const docCacheKey = window.cacheDoc(fileData, fileName);
+    let viewerHtml = '';
+    if (isImage) {
+      const imgSrc = await VaultStorage.resolveToDataUrl(fileData);
+      viewerHtml = `
+        <div class="flex flex-column align-center justify-center p-3 gap-3" style="background-color: var(--background); border-radius: var(--radius-md);">
+          <div class="flex gap-2 align-center justify-center p-2 flex-wrap" style="background-color: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); width: 100%;">
+            <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); const zoom = Math.max(0.4, parseFloat(img.dataset.zoom) - 0.2); img.dataset.zoom = zoom; img.style.transform = 'scale(' + zoom + ') rotate(' + img.dataset.rotate + 'deg)';" title="Zoom Out">
+              <i class="fas fa-search-minus"></i> Zoom Out
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); img.dataset.zoom = '1'; img.dataset.rotate = '0'; img.style.transform = 'scale(1) rotate(0deg)';" title="Reset">
+              Reset
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); const zoom = parseFloat(img.dataset.zoom) + 0.2; img.dataset.zoom = zoom; img.style.transform = 'scale(' + zoom + ') rotate(' + img.dataset.rotate + 'deg)';" title="Zoom In">
+              <i class="fas fa-search-plus"></i> Zoom In
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="const img = document.getElementById('view-zoom-img'); const rot = (parseInt(img.dataset.rotate) + 90) % 360; img.dataset.rotate = rot; img.style.transform = 'scale(' + img.dataset.zoom + ') rotate(' + rot + 'deg)';" title="Rotate">
+              <i class="fas fa-redo"></i> Rotate
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('view-img-container').requestFullscreen ? document.getElementById('view-img-container').requestFullscreen() : null;" title="Fullscreen">
+              <i class="fas fa-expand"></i> Fullscreen
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="window.printDocByKey('${docCacheKey}')" title="Print">
+              <i class="fas fa-print"></i> Print
+            </button>
+          </div>
+          
+          <div id="view-img-container" class="flex align-center justify-center overflow-auto" style="max-height: 480px; width: 100%; min-height: 250px; background-color: #f1f5f9; border-radius: var(--radius-sm); border: 1px solid var(--border);">
+            <img id="view-zoom-img" src="${imgSrc}" data-zoom="1" data-rotate="0" style="max-width: 100%; transition: transform 0.2s ease; transform-origin: center center;" />
+          </div>
+        </div>
+      `;
+    } else {
+      viewerHtml = `
+        <div class="text-center p-5 flex flex-column align-center justify-center gap-3">
+          <i class="fas fa-file-alt text-muted" style="font-size: 5rem;"></i>
+          <h3>Document Viewer</h3>
+          <p class="text-muted" style="max-width: 360px; margin: 0 auto;">In-app previews are supported for PDFs and Images. For other document formats, please download or print the file directly.</p>
+          <div class="flex gap-2 justify-center" style="margin-top: 1rem;">
+            <button class="btn btn-secondary" onclick="window.printDocByKey('${docCacheKey}')">
+              <i class="fas fa-print"></i> Print Document
+            </button>
+            <button class="btn btn-primary" onclick="window.downloadDocByKey('${docCacheKey}')">
+              <i class="fas fa-download"></i> Download Original
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    const modal = document.getElementById('app-modal');
+    if (modal) {
+      document.getElementById('modal-title-text').innerText = fileName;
+      document.getElementById('modal-body-content').innerHTML = viewerHtml;
+      modal.classList.remove('d-none');
+      modal.classList.add('active');
+
+      const closeBtn = document.getElementById('modal-close-icon') || modal.querySelector('.close-modal');
+      if (closeBtn) {
+        closeBtn.onclick = () => {
+          modal.classList.remove('active');
+          URL.revokeObjectURL(blobUrl);
+        };
+      }
+    } else {
+      alert('Document modal element is missing in page.');
+    }
+  } catch (err) {
+    alert(err?.message || 'Unable to display document.');
   }
 };
 
 // 2. Print Document: Open system print dialog
-window.printDocument = function(fileData, fileName) {
+window.printDocument = async function(fileData, fileName = 'Document') {
   if (!fileData) {
     alert('Document data is empty or invalid.');
     return;
   }
 
-  let normalizedData = fileData;
-  if (!fileData.startsWith('data:')) {
-    if (fileData.startsWith('JVBERi')) {
-      normalizedData = 'data:application/pdf;base64,' + fileData;
-    } else if (fileData.startsWith('iVBORw0KGgo')) {
-      normalizedData = 'data:image/png;base64,' + fileData;
-    } else {
-      normalizedData = 'data:image/jpeg;base64,' + fileData;
+  try {
+    const blob = await VaultStorage.resolveToBlob(fileData);
+    if (!blob) {
+      alert('Failed to parse document data for printing.');
+      return;
     }
-  }
 
-  const blob = dataURLtoBlob(normalizedData);
-  if (!blob) {
-    alert('Failed to parse document data for printing.');
-    return;
-  }
+    const blobUrl = URL.createObjectURL(blob);
 
-  const blobUrl = URL.createObjectURL(blob);
+    if (blob.type === 'application/pdf') {
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.src = blobUrl;
+      document.body.appendChild(iframe);
 
-  if (blob.type === 'application/pdf') {
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    iframe.src = blobUrl;
-    document.body.appendChild(iframe);
-    
-    iframe.onload = () => {
-      iframe.contentWindow.focus();
-      iframe.contentWindow.print();
-      setTimeout(() => {
-        document.body.removeChild(iframe);
-        URL.revokeObjectURL(blobUrl);
-      }, 3000);
-    };
-  } else if (blob.type.startsWith('image/')) {
-    const printWindow = window.open('', '_blank');
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>${fileName}</title>
-          <style>
-            body { margin: 0; display: flex; align-items: center; justify-content: center; height: 100vh; }
-            img { max-width: 100%; max-height: 100%; object-fit: contain; }
-            @media print {
-              img { max-width: 100%; max-height: 100%; page-break-inside: avoid; }
-            }
-          </style>
-        </head>
-        <body>
-          <img src="${normalizedData}" />
-          <script>
-            window.onload = function() {
-              window.print();
-              setTimeout(() => window.close(), 1000);
-            };
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-  } else {
-    const printWindow = window.open('', '_blank');
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>${fileName}</title>
-        </head>
-        <body>
-          <h2>${fileName}</h2>
-          <hr>
-          <p>Cannot render print layout for non-PDF/non-image document. Please download the file to print.</p>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-    printWindow.print();
+      iframe.onload = () => {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+        setTimeout(() => {
+          document.body.removeChild(iframe);
+          URL.revokeObjectURL(blobUrl);
+        }, 3000);
+      };
+    } else if (blob.type.startsWith('image/')) {
+      const imgDataUrl = await VaultStorage.resolveToDataUrl(fileData);
+      const printWindow = window.open('', '_blank');
+      printWindow.document.write(`
+        <html>
+          <head>
+            <title>${fileName}</title>
+            <style>
+              body { margin: 0; display: flex; align-items: center; justify-content: center; height: 100vh; }
+              img { max-width: 100%; max-height: 100%; object-fit: contain; }
+              @media print {
+                img { max-width: 100%; max-height: 100%; page-break-inside: avoid; }
+              }
+            </style>
+          </head>
+          <body>
+            <img src="${imgDataUrl}" />
+            <script>
+              window.onload = function() {
+                window.print();
+                setTimeout(() => window.close(), 1000);
+              };
+            </script>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+      URL.revokeObjectURL(blobUrl);
+    } else {
+      const printWindow = window.open('', '_blank');
+      printWindow.document.write(`
+        <html>
+          <head>
+            <title>${fileName}</title>
+          </head>
+          <body>
+            <h2>${fileName}</h2>
+            <hr>
+            <p>Cannot render print layout for non-PDF/non-image document. Please download the file to print.</p>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+      printWindow.print();
+      URL.revokeObjectURL(blobUrl);
+    }
+  } catch (err) {
+    alert(err?.message || 'Unable to print document.');
   }
 };
 
 // 3. Download Document: Download the original file
-window.downloadDocument = function(fileData, fileName) {
+window.downloadDocument = async function(fileData, fileName = 'Document') {
   if (!fileData) {
     alert('Document data is empty.');
     return;
   }
-  
-  let normalizedData = fileData;
-  if (!fileData.startsWith('data:')) {
-    if (fileData.startsWith('JVBERi')) {
-      normalizedData = 'data:application/pdf;base64,' + fileData;
-    } else if (fileData.startsWith('iVBORw0KGgo')) {
-      normalizedData = 'data:image/png;base64,' + fileData;
-    } else {
-      normalizedData = 'data:image/jpeg;base64,' + fileData;
-    }
-  }
 
-  const link = document.createElement('a');
-  link.href = normalizedData;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  try {
+    const blob = await VaultStorage.resolveToBlob(fileData);
+    if (!blob) {
+      alert('Failed to download document.');
+      return;
+    }
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+  } catch (err) {
+    alert(err?.message || 'Failed to download document.');
+  }
 };
 
 // 4. Delete Scholar Document helper
@@ -309,7 +302,10 @@ window.deleteScholarDocument = async function(docKey) {
     const p = await VaultDB.get('students', regNo);
     if (!p) return;
 
-    if (p.vault && p.vault[docKey]) delete p.vault[docKey];
+    if (p.vault && p.vault[docKey]) {
+      if (p.vault[docKey].fileBase64) await VaultStorage.deleteFile(p.vault[docKey].fileBase64);
+      delete p.vault[docKey];
+    }
 
     if (docKey === 'guideLetter' || docKey === 'racCommitteeOrder') {
       p.guideAllocationLetter = '';
@@ -2078,7 +2074,10 @@ export class UI {
               <label for="password" class="form-label">Password</label>
               <div class="input-wrapper">
                 <i class="fas fa-lock input-icon"></i>
-                <input type="password" id="password" class="form-control" placeholder="••••••••" required autocomplete="current-password">
+                <input type="password" id="password" class="form-control has-toggle" placeholder="••••••••" required autocomplete="current-password">
+                <button type="button" id="toggle-password-visibility" class="password-toggle-btn" aria-label="Show password" aria-pressed="false" title="Show password">
+                  <i class="fas fa-eye" aria-hidden="true"></i>
+                </button>
               </div>
             </div>
             
@@ -3801,7 +3800,7 @@ export class UI {
                           <button class="btn btn-secondary btn-sm edit-system-user-btn" data-id="${u.username}" title="Change Role">
                             <i class="fas fa-user-edit"></i>
                           </button>
-                          ${u.username !== 'admin@ysaicds.in' ? `
+                          ${String(u.username || '').toLowerCase() !== 'saurabhsharma7707@gmail.com' ? `
                             <button class="btn btn-danger btn-sm delete-system-user-btn" data-id="${u.username}" title="Delete User">
                               <i class="fas fa-trash-alt"></i>
                             </button>
@@ -8584,25 +8583,8 @@ export class UI {
           const p = await VaultDB.get('students', regNo);
           if (p && p.progressReports) {
             const pr = p.progressReports.find(r => r.id === id);
-            if (pr) {
-              const isImg = pr.file.startsWith('data:image/');
-              const bodyHtml = `
-                <div class="flex flex-column align-center justify-center p-3">
-                  ${isImg ? `
-                    <img src="${pr.file}" style="max-width:100%; max-height: 480px; border-radius: 8px; box-shadow: var(--shadow);">
-                  ` : `
-                    <div class="text-center p-4">
-                      <i class="fas fa-file-pdf text-danger" style="font-size: 4rem; margin-bottom: 1rem;"></i>
-                      <h3>PDF Preview</h3>
-                      <p class="text-muted">Please download the file to view.</p>
-                      <a href="${pr.file}" download="Progress_Report_Sem_${pr.semester}.pdf" class="btn btn-primary" style="margin-top: 1.5rem;">
-                        <i class="fas fa-download"></i> Download File
-                      </a>
-                    </div>
-                  `}
-                </div>
-              `;
-              openModal(`Progress Report Preview: Sem ${pr.semester}`, bodyHtml);
+            if (pr && pr.file) {
+              await window.viewDocument(pr.file, `Progress_Report_Sem_${pr.semester}.pdf`);
             }
           }
         };
@@ -8826,6 +8808,8 @@ export class UI {
               dBtn.onclick = async () => {
                 const docId = parseInt(dBtn.getAttribute('data-id'));
                 if (confirm('Delete document from profile portfolio?')) {
+                  const target = f.documents.find(d => d.id === docId);
+                  if (target && target.file) await VaultStorage.deleteFile(target.file);
                   f.documents = f.documents.filter(d => d.id !== docId);
                   await VaultDB.put('faculty', f);
                   await VaultDB.addLog(session.username, session.name, 'DELETE_FACULTY_DOC', `Deleted document portfolio item from Faculty: ${f.name}`);
@@ -8835,6 +8819,139 @@ export class UI {
                 }
               };
             });
+          };
+        });
+
+        // Manage Faculty-Student Assignments (Research Supervisor, Co-Supervisor, Academic Assignment)
+        container.querySelectorAll('.manage-faculty-assignments').forEach(btn => {
+          btn.onclick = async () => {
+            const facId = btn.getAttribute('data-id');
+            const f = await VaultDB.get('faculty', facId);
+            if (!f) return;
+
+            const renderAssignmentsModal = async () => {
+              const allStudents = await VaultDB.getAll('students');
+              const allAssignments = await VaultDB.getFacultyStudentAssignments();
+              const facAssignments = allAssignments.filter(a =>
+                a.facultyId === f.facultyId ||
+                (f.email && a.facultyEmail && a.facultyEmail.toLowerCase() === f.email.toLowerCase())
+              );
+
+              const typeLabels = {
+                research_supervisor: 'Research Supervisor',
+                co_supervisor: 'Co-Supervisor',
+                academic_assignment: 'Academic Assignment'
+              };
+
+              const bodyHtml = `
+                <div class="flex-column gap-3">
+                  <form id="add-faculty-assignment-form">
+                    <h4 style="margin-bottom:0.75rem; border-bottom:1px solid var(--border); padding-bottom:0.25rem;">Assign Student to ${f.name}</h4>
+                    <div class="form-group">
+                      <label class="form-label">Select Student (UG / PG / PhD)</label>
+                      <select id="assign-student-regno" class="form-control" style="padding-left:1rem;" required>
+                        <option value="">-- Select Student --</option>
+                        ${allStudents.map(st => `<option value="${st.regNo}">${st.name} (${st.regNo} - ${st.type})</option>`).join('')}
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label">Assignment Role</label>
+                      <select id="assign-role-type" class="form-control" style="padding-left:1rem;" required>
+                        <option value="research_supervisor">Research Supervisor</option>
+                        <option value="co_supervisor">Co-Supervisor</option>
+                        <option value="academic_assignment">Academic Assignment</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label">Faculty Login Email (for RLS Access)</label>
+                      <input type="email" id="assign-faculty-email" class="form-control" value="${f.email || ''}" placeholder="faculty@example.com" style="padding-left:1rem;">
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label">Notes (Optional)</label>
+                      <input type="text" id="assign-notes" class="form-control" placeholder="e.g. RGC Guide / Coursework Advisor" style="padding-left:1rem;">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-link"></i> Assign Student</button>
+                  </form>
+
+                  <h4 style="margin: 1rem 0 0.5rem 0; border-bottom:1px solid var(--border); padding-bottom:0.25rem;">Authorized Assigned Students (${facAssignments.length})</h4>
+                  <div class="table-container">
+                    <table class="data-table" style="font-size:0.85rem;">
+                      <thead>
+                        <tr>
+                          <th>Student Reg No</th>
+                          <th>Student Name</th>
+                          <th>Role</th>
+                          <th class="text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${facAssignments.length === 0 ? `
+                          <tr><td colspan="4" class="text-center text-muted">No students assigned yet.</td></tr>
+                        ` : facAssignments.map(a => {
+                          const st = allStudents.find(s => s.regNo === a.studentRegNo);
+                          return `
+                            <tr>
+                              <td class="font-semibold">${a.studentRegNo}</td>
+                              <td>${st ? `${st.name} (${st.type})` : '-'}</td>
+                              <td><span class="badge badge-info" style="font-size:0.7rem;">${typeLabels[a.assignmentType] || a.assignmentType}</span></td>
+                              <td class="text-right">
+                                <button class="btn btn-danger btn-sm remove-assignment-btn" data-id="${a.id}"><i class="fas fa-unlink"></i></button>
+                              </td>
+                            </tr>
+                          `;
+                        }).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              `;
+
+              openModal(`Student Mapping: ${f.name}`, bodyHtml);
+
+              const form = document.getElementById('add-faculty-assignment-form');
+              if (form) {
+                form.onsubmit = async (e) => {
+                  e.preventDefault();
+                  const studentRegNo = document.getElementById('assign-student-regno').value.trim();
+                  const assignmentType = document.getElementById('assign-role-type').value;
+                  const facultyEmail = document.getElementById('assign-faculty-email').value.trim();
+                  const notes = document.getElementById('assign-notes').value.trim();
+                  if (!studentRegNo) return;
+
+                  try {
+                    await VaultDB.saveFacultyStudentAssignment({
+                      studentRegNo,
+                      facultyId: f.facultyId,
+                      facultyEmail,
+                      assignmentType,
+                      notes
+                    });
+                    await VaultDB.addLog(session.username, session.name, 'FACULTY_STUDENT_ASSIGN', `Assigned ${studentRegNo} to ${f.name} (${typeLabels[assignmentType]})`);
+                    appController.showToast('Student assigned to faculty successfully.', 'success');
+                    await renderAssignmentsModal();
+                  } catch (err) {
+                    appController.showToast(err.message, 'danger');
+                  }
+                };
+              }
+
+              document.querySelectorAll('.remove-assignment-btn').forEach(rBtn => {
+                rBtn.onclick = async () => {
+                  const id = rBtn.getAttribute('data-id');
+                  if (!confirm('Remove this faculty-student assignment?')) return;
+                  try {
+                    await VaultDB.deleteFacultyStudentAssignment(id);
+                    await VaultDB.addLog(session.username, session.name, 'FACULTY_STUDENT_UNASSIGN', `Removed student assignment ${id} from ${f.name}`);
+                    appController.showToast('Assignment removed.', 'success');
+                    await renderAssignmentsModal();
+                  } catch (err) {
+                    appController.showToast(err.message, 'danger');
+                  }
+                };
+              });
+            };
+
+            await renderAssignmentsModal();
           };
         });
       };
@@ -8880,10 +8997,17 @@ export class UI {
                       <div><strong>Phone:</strong> ${f.mobile || '-'}</div>
                       <div><strong>Joining Date:</strong> ${f.joiningDate || '-'}</div>
                     </div>
-                    <div class="flex justify-between align-center" style="margin-top: auto; border-top: 1px solid var(--border); padding-top: 0.75rem;">
-                      <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
-                        <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
-                      </button>
+                    <div class="flex justify-between align-center gap-1" style="margin-top: auto; border-top: 1px solid var(--border); padding-top: 0.75rem; flex-wrap: wrap;">
+                      <div class="flex gap-1">
+                        <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
+                          <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
+                        </button>
+                        ${Auth.hasPermission('edit_faculty') ? `
+                          <button class="btn btn-secondary btn-sm manage-faculty-assignments" data-id="${f.facultyId}" title="Map Assigned Students">
+                            <i class="fas fa-user-graduate"></i> Students
+                          </button>
+                        ` : ''}
+                      </div>
                       ${Auth.hasPermission('edit_faculty') ? `
                         <div class="flex gap-1">
                           <button class="btn btn-secondary btn-sm edit-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-edit"></i></button>
@@ -8972,6 +9096,9 @@ export class UI {
                               <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
                             </button>
                             ${Auth.hasPermission('edit_faculty') ? `
+                              <button class="btn btn-secondary btn-sm manage-faculty-assignments" data-id="${f.facultyId}" title="Map Assigned Students">
+                                <i class="fas fa-user-graduate"></i> Students
+                              </button>
                               <button class="btn btn-secondary btn-sm edit-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-edit"></i></button>
                               <button class="btn btn-danger btn-sm delete-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-trash-alt"></i></button>
                             ` : ''}
@@ -9008,6 +9135,11 @@ export class UI {
       // Load data and initial render sorted by seniority
       (async () => {
         allFaculty = await VaultDB.getAll('faculty');
+        for (const fac of allFaculty) {
+          if (fac.photo && VaultStorage.isStorageRef(fac.photo)) {
+            fac.photo = await VaultStorage.getSignedUrl(fac.photo).catch(() => '');
+          }
+        }
         
         const getDesignationWeight = (des) => {
           const d = String(des || '').toLowerCase();
@@ -9834,6 +9966,8 @@ export class UI {
             dBtn.onclick = async () => {
               const docId = parseInt(dBtn.getAttribute('data-id'));
               if (confirm('Delete document portfolio item?')) {
+                const target = s.documents.find(d => d.id === docId);
+                if (target && target.file) await VaultStorage.deleteFile(target.file);
                 s.documents = s.documents.filter(d => d.id !== docId);
                 await VaultDB.put('staff', s);
                 await VaultDB.addLog(session.username, session.name, 'DELETE_STAFF_DOC', `Deleted document portfolio item from Staff: ${s.name}`);
@@ -9957,25 +10091,11 @@ export class UI {
         pBtn.onclick = async () => {
           const docId = pBtn.getAttribute('data-id');
           const doc = await VaultDB.get('documents', docId);
-          if (doc) {
-            const isImg = doc.fileBase64.startsWith('data:image/');
-            const bodyHtml = `
-              <div class="flex flex-column align-center justify-center p-3">
-                ${isImg ? `
-                  <img src="${doc.fileBase64}" style="max-width:100%; max-height: 480px; border-radius: 8px;">
-                ` : `
-                  <div class="text-center p-4">
-                    <i class="fas fa-file-pdf text-danger" style="font-size: 4rem; margin-bottom:1rem;"></i>
-                    <h3>PDF / File Preview</h3>
-                    <p class="text-muted">Previewing files in sandboxed popups is not supported for PDFs. Please download the document.</p>
-                    <a href="${doc.fileBase64}" download="${doc.name}" class="btn btn-primary" style="margin-top: 1.5rem;">
-                      <i class="fas fa-download"></i> Download File
-                    </a>
-                  </div>
-                `}
-              </div>
-            `;
-            openModal(`Preview: ${doc.name}`, bodyHtml);
+          if (doc && (doc.fileBase64 || doc.storagePath)) {
+            const ref = doc.fileBase64 || `sb://${doc.bucketName || 'ysaicds-vault-documents'}/${doc.storagePath}`;
+            await window.viewDocument(ref, doc.name);
+          } else {
+            appController.showToast('Document file content not found.', 'warning');
           }
         };
       });
@@ -10327,24 +10447,15 @@ export class UI {
           try {
             const u = await VaultDB.get('users', username);
             if (u) {
-              // Delete user from IndexedDB
-              const db = await VaultDB.open();
-              const tx = db.transaction('users', 'readwrite');
-              const store = tx.objectStore('users');
-              await new Promise((resolve, reject) => {
-                const req = store.delete(username);
-                req.onsuccess = resolve;
-                req.onerror = () => reject(req.error);
-              });
-              db.close();
+              await VaultDB.delete('users', username);
 
               await VaultDB.addLog(
                 session.username,
                 session.name,
                 'DELETE_USER',
-                `Permanently deleted user account: ${u.name} (${username})`
+                `Deactivated user account: ${u.name} (${username})`
               );
-              appController.showToast('User account deleted.', 'success');
+              appController.showToast('User account deactivated.', 'success');
               appController.navigateTo('admin_users');
             }
           } catch (err) {
@@ -11315,7 +11426,8 @@ export class UI {
   static async extractDocxPlaceholders(base64Content) {
     await UI.loadDocxLibraries();
     try {
-      const pureBase64 = base64Content.split(',')[1] || base64Content;
+      const resolvedData = await VaultStorage.resolveToDataUrl(base64Content);
+      const pureBase64 = resolvedData.split(',')[1] || resolvedData;
       const binaryString = window.atob(pureBase64);
       const len = binaryString.length;
       const bytes = new Uint8Array(len);
@@ -11791,7 +11903,8 @@ export class UI {
           if (!template) return;
           const version = template.versions[template.versions.length - 1];
           const fileExt = version.fileName.split('.').pop().toLowerCase();
-          const base64Content = version.fileContent.split(',')[1] || version.fileContent;
+          const resolvedTemplateData = await VaultStorage.resolveToDataUrl(version.fileContent);
+          const base64Content = resolvedTemplateData.split(',')[1] || resolvedTemplateData;
           
           const binaryString = window.atob(base64Content);
           const len = binaryString.length;
@@ -11989,7 +12102,8 @@ export class UI {
         if (!template) return;
         const version = template.versions[template.versions.length - 1];
         const fileExt = version.fileName.split('.').pop().toLowerCase();
-        const base64Content = version.fileContent.split(',')[1] || version.fileContent;
+        const resolvedTemplateData = await VaultStorage.resolveToDataUrl(version.fileContent);
+        const base64Content = resolvedTemplateData.split(',')[1] || resolvedTemplateData;
         
         const binaryString = window.atob(base64Content);
         const len = binaryString.length;
@@ -12498,7 +12612,8 @@ export class UI {
 
             const version = template.versions[template.versions.length - 1];
             const fileExt = version.fileName.split('.').pop().toLowerCase();
-            const base64Content = version.fileContent.split(',')[1] || version.fileContent;
+            const resolvedTemplateData = await VaultStorage.resolveToDataUrl(version.fileContent);
+            const base64Content = resolvedTemplateData.split(',')[1] || resolvedTemplateData;
             
             // Convert Base64 to ArrayBuffer
             const binaryString = window.atob(base64Content);

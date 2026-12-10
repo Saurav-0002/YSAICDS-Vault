@@ -1,7 +1,7 @@
 // YSAICDS Vault - Application Controller & Router
-import { VaultDB } from './db.js?v=43';
-import { Auth } from './auth.js';
-import { UI } from './ui.js?v=44';
+import { VaultDB } from './db.js?v=46';
+import { Auth } from './auth.js?v=45';
+import { UI } from './ui.js?v=47';
 
 class App {
   constructor() {
@@ -27,21 +27,25 @@ class App {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
 
-      // 1. Initialize DB and seed
+      // 1. Restore verified Supabase authentication session if present
       const updateProgress = (msg) => {
         const span = document.querySelector('#app-root span');
         if (span) span.innerText = msg;
         console.log('[VaultDB Progress]', msg);
       };
+      updateProgress('Verifying authentication session...');
+      await Auth.restoreSession();
+
+      // 2. Initialize Cloud DB layer
       await VaultDB.init(updateProgress);
 
-      // 2. Track activity for session timeout
+      // 3. Track activity for session timeout
       Auth.trackUserActivity();
 
-      // 3. Apply active theme
+      // 4. Apply active theme
       document.documentElement.setAttribute('data-theme', this.theme);
 
-      // 4. Render main view
+      // 5. Render main view
       this.render();
     } catch (err) {
       console.error('Fatal initialization error:', err);
@@ -251,6 +255,7 @@ class App {
 
       try {
         await Auth.login(email, password);
+        await VaultDB.init();
         this.showToast('Login successful! Welcome to YSAICDS Vault.', 'success');
         this.render();
       } catch (err) {
@@ -259,6 +264,23 @@ class App {
         btn.innerHTML = `Sign In <i class="fas fa-sign-in-alt"></i>`;
       }
     });
+
+    // Show/Hide password visibility toggle on login screen
+    const togglePasswordBtn = document.getElementById('toggle-password-visibility');
+    const passwordInput = document.getElementById('password');
+    if (togglePasswordBtn && passwordInput) {
+      togglePasswordBtn.addEventListener('click', () => {
+        const isHidden = passwordInput.type === 'password';
+        passwordInput.type = isHidden ? 'text' : 'password';
+        togglePasswordBtn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+        togglePasswordBtn.setAttribute('aria-pressed', isHidden ? 'true' : 'false');
+        togglePasswordBtn.title = isHidden ? 'Hide password' : 'Show password';
+        const icon = togglePasswordBtn.querySelector('i');
+        if (icon) {
+          icon.className = isHidden ? 'fas fa-eye-slash' : 'fas fa-eye';
+        }
+      });
+    }
 
     // Theme toggle on login screen
     const themeBtn = document.getElementById('theme-toggle-login');

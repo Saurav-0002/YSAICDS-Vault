@@ -1,708 +1,1165 @@
-// YSAICDS Vault - IndexedDB Database Layer
+// YSAICDS Vault - Supabase PostgreSQL & Cloud Storage Database Layer
+import { ensureSupabaseClient } from './supabase.js?v=1';
+import { VaultStorage, STORAGE_BUCKET } from './storage.js?v=1';
 
-const DB_NAME = 'YsaicdsVaultDB';
-const DB_VERSION = 1;
+const SUPER_ADMIN_EMAIL = 'saurabhsharma7707@gmail.com';
+const LEGACY_INDEXED_DB_NAME = 'YsaicdsVaultDB';
+const IDB_RETIRED_KEY = 'ysaicds_idb_retired_v1';
 
+// Helper kept for compatibility with callers expecting hashPassword export
 export async function hashPassword(password) {
-  const msgUint8 = new TextEncoder().encode(password);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+  const msgBuffer = new TextEncoder().encode(password);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export class VaultDB {
-  static open() {
-    if (!window.indexedDB) {
-      return Promise.reject(new Error("Your browser does not support or has blocked IndexedDB storage (often happens in strict Private/Incognito modes). Please enable site storage or use a standard browser tab."));
+function isInlineBinaryData(val) {
+  if (!val || typeof val !== 'string') return false;
+  if (VaultStorage.isStorageRef(val)) return false;
+  return (
+    val.startsWith('data:') ||
+    val.startsWith('JVBERi') ||
+    val.startsWith('iVBORw0KGgo') ||
+    val.startsWith('/9j/') ||
+    val.startsWith('UEsDB')
+  );
+}
+
+function toValidDateOrNull(val) {
+  if (!val || typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().split('T')[0];
+}
+
+function normalizePersonNameForMatch(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\b(prof\.?|dr\.?|mr\.?|mrs\.?|ms\.?|er\.?|hod|hos)\b/g, ' ')
+    .replace(/[().]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isUuid(val) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val || '').trim());
+}
+
+async function getCurrentAuthContext(supabase) {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    return session?.user || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function offloadStudentBinariesToStorage(student) {
+  if (!student || !student.regNo) return student;
+  const reg = VaultStorage.sanitizeSegment(student.regNo, 'scholar');
+  const clone = structuredClone(student);
+
+  if (isInlineBinaryData(clone.nocFile)) {
+    clone.nocFile = await VaultStorage.uploadFile(
+      `students/${reg}/noc_${Date.now()}.pdf`,
+      clone.nocFile
+    );
+  }
+  if (isInlineBinaryData(clone.photo)) {
+    clone.photo = await VaultStorage.uploadFile(
+      `students/${reg}/photo_${Date.now()}`,
+      clone.photo
+    );
+  }
+  if (isInlineBinaryData(clone.noDuesFile)) {
+    clone.noDuesFile = await VaultStorage.uploadFile(
+      `students/${reg}/no_dues_${Date.now()}`,
+      clone.noDuesFile
+    );
+  }
+  if (isInlineBinaryData(clone.plagiarismFile)) {
+    clone.plagiarismFile = await VaultStorage.uploadFile(
+      `students/${reg}/plagiarism_${Date.now()}`,
+      clone.plagiarismFile
+    );
+  }
+  if (isInlineBinaryData(clone.feeSlipFile)) {
+    clone.feeSlipFile = await VaultStorage.uploadFile(
+      `students/${reg}/fee_slip_${Date.now()}`,
+      clone.feeSlipFile
+    );
+  }
+
+  const directFileKeys = [
+    'racCommitteeOrder', 'guideAllocationLetter', 'synopsisNotice', 'synopsisSubmission',
+    'synopsisApproval', 'progressReportNotice', 'preThesisNotice', 'preThesisSubmission',
+    'preThesisApproval', 'finalThesisNotice', 'thesisSubmission', 'thesisApproval'
+  ];
+  for (const fk of directFileKeys) {
+    if (isInlineBinaryData(clone[fk])) {
+      clone[fk] = await VaultStorage.uploadFile(
+        `students/${reg}/${fk}_${Date.now()}`,
+        clone[fk]
+      );
     }
-    return new Promise((resolve, reject) => {
-      try {
-        const request = indexedDB.open(DB_NAME, DB_VERSION);
+  }
 
-        request.onupgradeneeded = (e) => {
-          const db = e.target.result;
-          
-          // Users store (username is key)
-          if (!db.objectStoreNames.contains('users')) {
-            db.createObjectStore('users', { keyPath: 'username' });
-          }
-          // Students store (registration number is key)
-          if (!db.objectStoreNames.contains('students')) {
-            db.createObjectStore('students', { keyPath: 'regNo' });
-          }
-          // Faculty store (facultyId is key)
-          if (!db.objectStoreNames.contains('faculty')) {
-            db.createObjectStore('faculty', { keyPath: 'facultyId' });
-          }
-          // Staff store (staffId is key)
-          if (!db.objectStoreNames.contains('staff')) {
-            db.createObjectStore('staff', { keyPath: 'staffId' });
-          }
-          // Documents store (docId is key)
-          if (!db.objectStoreNames.contains('documents')) {
-            db.createObjectStore('documents', { keyPath: 'docId' });
-          }
-          // Templates store (templateId is key)
-          if (!db.objectStoreNames.contains('templates')) {
-            db.createObjectStore('templates', { keyPath: 'templateId' });
-          }
-          // Activity logs (auto-incrementing ID)
-          if (!db.objectStoreNames.contains('activity_logs')) {
-            db.createObjectStore('activity_logs', { keyPath: 'id', autoIncrement: true });
-          }
-          // Settings store (key is keyPath)
-          if (!db.objectStoreNames.contains('settings')) {
-            db.createObjectStore('settings', { keyPath: 'key' });
-          }
-        };
-
-        request.onsuccess = (e) => resolve(e.target.result);
-        request.onerror = (e) => reject(e.target.error || new Error("Database open error"));
-        request.onblocked = () => reject(new Error("IndexedDB database is blocked by another tab or session. Please close all other tabs of YSAICDS Vault and reload."));
-      } catch (err) {
-        reject(err);
+  if (clone.vault && typeof clone.vault === 'object') {
+    for (const [slotKey, entry] of Object.entries(clone.vault)) {
+      if (entry && isInlineBinaryData(entry.fileBase64)) {
+        const safeName = VaultStorage.sanitizeSegment(entry.name || `${slotKey}.pdf`, `${slotKey}.pdf`);
+        entry.fileBase64 = await VaultStorage.uploadFile(
+          `students/${reg}/${slotKey}_${Date.now()}_${safeName}`,
+          entry.fileBase64
+        );
+        entry.storagePath = VaultStorage.extractPath(entry.fileBase64);
       }
-    });
+    }
+  }
+
+  if (Array.isArray(clone.vaultFiles)) {
+    for (let i = 0; i < clone.vaultFiles.length; i++) {
+      const vf = clone.vaultFiles[i];
+      if (vf && isInlineBinaryData(vf.fileBase64)) {
+        const safeName = VaultStorage.sanitizeSegment(vf.name || `vault_${i}.pdf`, `vault_${i}.pdf`);
+        vf.fileBase64 = await VaultStorage.uploadFile(
+          `students/${reg}/other_${Date.now()}_${i}_${safeName}`,
+          vf.fileBase64
+        );
+        vf.storagePath = VaultStorage.extractPath(vf.fileBase64);
+      }
+    }
+  }
+
+  if (Array.isArray(clone.documents)) {
+    for (let i = 0; i < clone.documents.length; i++) {
+      const doc = clone.documents[i];
+      if (doc && isInlineBinaryData(doc.fileBase64)) {
+        const safeName = VaultStorage.sanitizeSegment(doc.name || `doc_${i}.pdf`, `doc_${i}.pdf`);
+        doc.fileBase64 = await VaultStorage.uploadFile(
+          `students/${reg}/doc_${Date.now()}_${i}_${safeName}`,
+          doc.fileBase64
+        );
+      }
+      if (doc && isInlineBinaryData(doc.file)) {
+        const safeName = VaultStorage.sanitizeSegment(doc.name || `doc_${i}.pdf`, `doc_${i}.pdf`);
+        doc.file = await VaultStorage.uploadFile(
+          `students/${reg}/doc_${Date.now()}_${i}_${safeName}`,
+          doc.file
+        );
+      }
+    }
+  }
+
+  if (Array.isArray(clone.progressReports)) {
+    for (let i = 0; i < clone.progressReports.length; i++) {
+      const pr = clone.progressReports[i];
+      if (pr && isInlineBinaryData(pr.file)) {
+        pr.file = await VaultStorage.uploadFile(
+          `students/${reg}/progress_sem${pr.semester || i}_${Date.now()}.pdf`,
+          pr.file
+        );
+      }
+    }
+  }
+
+  if (Array.isArray(clone.phdMarks)) {
+    for (let i = 0; i < clone.phdMarks.length; i++) {
+      const mk = clone.phdMarks[i];
+      if (mk && isInlineBinaryData(mk.fileBase64)) {
+        const safeName = VaultStorage.sanitizeSegment(mk.name || `marks_${i}.pdf`, `marks_${i}.pdf`);
+        mk.fileBase64 = await VaultStorage.uploadFile(
+          `students/${reg}/marks_${Date.now()}_${i}_${safeName}`,
+          mk.fileBase64
+        );
+      }
+    }
+  }
+
+  if (Array.isArray(clone.committeeHistory)) {
+    for (let i = 0; i < clone.committeeHistory.length; i++) {
+      const ch = clone.committeeHistory[i];
+      if (ch && isInlineBinaryData(ch.fileBase64)) {
+        const safeName = VaultStorage.sanitizeSegment(ch.fileName || `committee_${i}.pdf`, `committee_${i}.pdf`);
+        ch.fileBase64 = await VaultStorage.uploadFile(
+          `students/${reg}/committee_hist_${Date.now()}_${i}_${safeName}`,
+          ch.fileBase64
+        );
+      }
+    }
+  }
+
+  if (clone.discontinuationNotice && isInlineBinaryData(clone.discontinuationNotice.fileBase64)) {
+    const safeName = VaultStorage.sanitizeSegment(clone.discontinuationNotice.name || 'discontinuation.pdf');
+    clone.discontinuationNotice.fileBase64 = await VaultStorage.uploadFile(
+      `students/${reg}/discontinuation_${Date.now()}_${safeName}`,
+      clone.discontinuationNotice.fileBase64
+    );
+  }
+
+  return clone;
+}
+
+async function offloadPersonBinariesToStorage(folder, idValue, person) {
+  const safeId = VaultStorage.sanitizeSegment(idValue, 'record');
+  const clone = structuredClone(person);
+
+  if (isInlineBinaryData(clone.photo)) {
+    clone.photo = await VaultStorage.uploadFile(
+      `${folder}/${safeId}/photo_${Date.now()}`,
+      clone.photo
+    );
+  }
+
+  if (Array.isArray(clone.documents)) {
+    for (let i = 0; i < clone.documents.length; i++) {
+      const d = clone.documents[i];
+      if (d && isInlineBinaryData(d.file)) {
+        const safeName = VaultStorage.sanitizeSegment(d.name || `doc_${i}.pdf`);
+        d.file = await VaultStorage.uploadFile(
+          `${folder}/${safeId}/doc_${Date.now()}_${i}_${safeName}`,
+          d.file
+        );
+      }
+      if (d && isInlineBinaryData(d.fileBase64)) {
+        const safeName = VaultStorage.sanitizeSegment(d.name || `doc_${i}.pdf`);
+        d.fileBase64 = await VaultStorage.uploadFile(
+          `${folder}/${safeId}/doc_${Date.now()}_${i}_${safeName}`,
+          d.fileBase64
+        );
+      }
+    }
+  }
+
+  return clone;
+}
+
+function toSupabaseStudentRow(s) {
+  return {
+    reg_no: String(s.regNo).trim(),
+    roll_no: s.rollNo ? String(s.rollNo).trim() : null,
+    name: String(s.name || '').trim(),
+    student_type: s.type || 'UG',
+    programme: s.programme ? String(s.programme).trim() : null,
+    semester: s.semester != null && String(s.semester).trim() !== '' ? String(s.semester).trim() : null,
+    batch: s.batch ? String(s.batch).trim() : (s.admissionYear ? String(s.admissionYear).trim() : null),
+    mobile: s.mobile ? String(s.mobile).trim() : null,
+    email: s.email ? String(s.email).trim() : null,
+    admission_date: toValidDateOrNull(s.admissionDate),
+    status: s.status || 'active',
+    profile_data: s,
+    updated_at: new Date().toISOString()
+  };
+}
+
+function fromSupabaseStudentRow(row) {
+  if (!row) return undefined;
+  const pd = row.profile_data && typeof row.profile_data === 'object' ? row.profile_data : {};
+  const result = {
+    ...pd,
+    regNo: row.reg_no,
+    name: row.name || pd.name || '',
+    type: row.student_type || pd.type || 'UG',
+    status: row.status || pd.status || 'active'
+  };
+  if (row.roll_no != null && pd.rollNo === undefined) result.rollNo = row.roll_no;
+  if (row.programme != null && pd.programme === undefined) result.programme = row.programme;
+  if (row.semester != null && pd.semester === undefined) result.semester = row.semester;
+  if (row.batch != null && pd.batch === undefined && pd.admissionYear === undefined) result.batch = row.batch;
+  if (row.mobile != null && pd.mobile === undefined) result.mobile = row.mobile;
+  if (row.email != null && pd.email === undefined) result.email = row.email;
+  if (row.admission_date != null && pd.admissionDate === undefined) result.admissionDate = row.admission_date;
+  return result;
+}
+
+function toSupabaseFacultyRow(f) {
+  return {
+    faculty_id: String(f.facultyId).trim(),
+    name: String(f.name || '').trim(),
+    email: f.email ? String(f.email).trim() : null,
+    designation: f.designation ? String(f.designation).trim() : null,
+    department: f.department ? String(f.department).trim() : (f.faculty_type || null),
+    status: f.status || 'active',
+    profile_data: f,
+    updated_at: new Date().toISOString()
+  };
+}
+
+function fromSupabaseFacultyRow(row) {
+  if (!row) return undefined;
+  const pd = row.profile_data && typeof row.profile_data === 'object' ? row.profile_data : {};
+  return {
+    ...pd,
+    facultyId: row.faculty_id,
+    name: row.name || pd.name || '',
+    email: row.email || pd.email || '',
+    designation: row.designation || pd.designation || '',
+    department: row.department || pd.department || '',
+    faculty_type: pd.faculty_type || (String(row.department || '').toLowerCase().includes('math') ? 'Mathematics' : 'CSE'),
+    status: row.status || pd.status || 'active'
+  };
+}
+
+function toSupabaseStaffRow(s) {
+  return {
+    staff_id: String(s.staffId).trim(),
+    name: String(s.name || '').trim(),
+    email: s.email ? String(s.email).trim() : null,
+    designation: s.designation ? String(s.designation).trim() : null,
+    department: s.department ? String(s.department).trim() : null,
+    status: s.status || 'active',
+    profile_data: s,
+    updated_at: new Date().toISOString()
+  };
+}
+
+function fromSupabaseStaffRow(row) {
+  if (!row) return undefined;
+  const pd = row.profile_data && typeof row.profile_data === 'object' ? row.profile_data : {};
+  return {
+    ...pd,
+    staffId: row.staff_id,
+    name: row.name || pd.name || '',
+    email: row.email || pd.email || '',
+    designation: row.designation || pd.designation || '',
+    department: row.department || pd.department || '',
+    status: row.status || pd.status || 'active'
+  };
+}
+
+function fromSupabaseDocumentRow(row) {
+  if (!row) return undefined;
+  const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const storageRef = row.storage_path
+    ? `sb://${row.bucket_name || STORAGE_BUCKET}/${row.storage_path}`
+    : (meta.fileBase64 || '');
+
+  return {
+    ...meta,
+    docId: row.doc_id,
+    name: meta.name || row.file_name || row.doc_id,
+    category: row.category || meta.category || 'Others',
+    studentRegNo: row.student_reg_no || meta.studentRegNo || '',
+    facultyId: row.faculty_id || meta.facultyId || '',
+    staffId: row.staff_id || meta.staffId || '',
+    storagePath: row.storage_path || '',
+    bucketName: row.bucket_name || STORAGE_BUCKET,
+    mimeType: row.mime_type || meta.mimeType || '',
+    fileSize: row.file_size || meta.fileSize || 0,
+    fileBase64: storageRef,
+    uploadDate: meta.uploadDate || row.created_at
+  };
+}
+
+function fromSupabaseTemplateRow(row) {
+  if (!row) return undefined;
+  const content = row.content && typeof row.content === 'object' ? row.content : {};
+  return {
+    ...content,
+    templateId: row.template_id,
+    name: row.name || content.name || '',
+    category: row.category || content.category || '',
+    storagePath: row.storage_path || content.storagePath || '',
+    isActive: row.is_active !== false,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at || content.updatedAt
+  };
+}
+
+function fromSupabaseProfileRow(row) {
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    username: row.email,
+    email: row.email,
+    name: row.full_name || row.email,
+    role: row.role,
+    status: row.status || 'active',
+    createdAt: row.created_at
+  };
+}
+
+function fromSupabaseAssignmentRow(row) {
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    studentRegNo: row.student_reg_no,
+    facultyId: row.faculty_id || '',
+    facultyUserId: row.faculty_user_id || '',
+    facultyEmail: row.faculty_email || '',
+    assignmentType: row.assignment_type,
+    notes: row.notes || '',
+    assignedBy: row.assigned_by || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+export class VaultDB {
+  // Retire legacy browser IndexedDB store once so no stale local testing data lingers
+  static retireLegacyIndexedDB() {
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage.getItem(IDB_RETIRED_KEY) === 'true') {
+        return;
+      }
+      if (typeof window !== 'undefined' && window.indexedDB && typeof window.indexedDB.deleteDatabase === 'function') {
+        const req = window.indexedDB.deleteDatabase(LEGACY_INDEXED_DB_NAME);
+        req.onsuccess = () => {
+          try { localStorage.setItem(IDB_RETIRED_KEY, 'true'); } catch (_) {}
+        };
+        req.onerror = () => {};
+        req.onblocked = () => {};
+      } else if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(IDB_RETIRED_KEY, 'true');
+      }
+    } catch (_) {}
   }
 
   static async init(onProgress) {
-    if (onProgress) onProgress('Checking user directory...');
-    const users = await this.getAll('users');
-    if (users.length === 0) {
-      if (onProgress) onProgress('Seeding default accounts...');
-      const defaultUsers = [
-        {
-          username: 'admin@ysaicds.in',
-          name: 'Super Admin',
-          role: 'super_admin',
-          passwordHash: await hashPassword('Admin@123'),
-          status: 'active'
-        },
-        {
-          username: 'deptadmin@ysaicds.in',
-          name: 'Department Admin',
-          role: 'dept_admin',
-          passwordHash: await hashPassword('Dept@123'),
-          status: 'active'
-        },
-        {
-          username: 'faculty@ysaicds.in',
-          name: 'Faculty User',
-          role: 'faculty',
-          passwordHash: await hashPassword('Faculty@123'),
-          status: 'active'
-        },
-        {
-          username: 'staff@ysaicds.in',
-          name: 'Staff User',
-          role: 'staff',
-          passwordHash: await hashPassword('Staff@123'),
-          status: 'active'
-        },
-        {
-          username: 'guest@ysaicds.in',
-          name: 'Guest Read Only',
-          role: 'read_only',
-          passwordHash: await hashPassword('Guest@123'),
-          status: 'active'
-        }
-      ];
+    if (onProgress) onProgress('Connecting to Supabase Cloud...');
+    this.retireLegacyIndexedDB();
 
-      for (const u of defaultUsers) {
-        await this.put('users', u);
-      }
-      
-      // Log DB seeding
-      await this.addLog('SYSTEM', 'System', 'SEED_DB', 'Initialized database with default accounts and schemas.');
-    }
-
-    if (onProgress) onProgress('Checking student directories...');
-    const students = await this.getAll('students');
-    if (students.length === 0) {
-      if (onProgress) onProgress('Seeding student profiles...');
-      const defaultStudents = [
-        {
-          regNo: 'UG2023001',
-          rollNo: 'SU-UG-2301',
-          name: 'Saurabh Sharma',
-          type: 'UG',
-          programme: 'B.Tech AI & ML',
-          semester: '6',
-          batch: '2023-2027',
-          mobile: '9876543210',
-          email: 'saurabh.ug@shooliniuniversity.com',
-          admissionDate: '2023-08-01',
-          status: 'active',
-          nocIssued: 'yes',
-          nocNumber: 'NOC/UG/2026/001',
-          nocIssueDate: '2026-05-15',
-          nocPurpose: 'Summer Research Internship at IIT Delhi',
-          nocFile: 'data:application/pdf;base64,JVBERi0xLjQKJcfs...'
-        },
-        {
-          regNo: 'UG2023002',
-          rollNo: 'SU-UG-2302',
-          name: 'Aditya Kumar',
-          type: 'UG',
-          programme: 'B.Tech Computer Science',
-          semester: '6',
-          batch: '2023-2027',
-          mobile: '9876543211',
-          email: 'aditya.ug@shooliniuniversity.com',
-          admissionDate: '2023-08-01',
-          status: 'active',
-          nocIssued: 'no'
-        },
-        {
-          regNo: 'UG2023003',
-          rollNo: 'SU-UG-2303',
-          name: 'Tanvi Sen',
-          type: 'UG',
-          programme: 'B.Tech Data Science',
-          semester: '4',
-          batch: '2024-2028',
-          mobile: '9876543212',
-          email: 'tanvi.ug@shooliniuniversity.com',
-          admissionDate: '2024-08-02',
-          status: 'active',
-          nocIssued: 'no'
-        },
-        {
-          regNo: 'PG2025001',
-          name: 'Rohan Verma',
-          type: 'PG',
-          programme: 'M.Tech Data Science',
-          semester: '2',
-          batch: '2025-2027',
-          mobile: '8765432109',
-          email: 'rohan.pg@shooliniuniversity.com',
-          admissionDate: '2025-08-10',
-          status: 'active',
-          nocIssued: 'yes',
-          nocNumber: 'NOC/PG/2026/012',
-          nocIssueDate: '2026-06-20',
-          nocPurpose: 'Industry Internship at Microsoft',
-          nocFile: ''
-        },
-        {
-          regNo: 'PG2025002',
-          name: 'Sneha Mehta',
-          type: 'PG',
-          programme: 'M.Sc AI & Bioinformatics',
-          semester: '2',
-          batch: '2025-2027',
-          mobile: '8765432110',
-          email: 'sneha.pg@shooliniuniversity.com',
-          admissionDate: '2025-08-10',
-          status: 'active',
-          nocIssued: 'no'
-        }
-      ];
-
-      for (const s of defaultStudents) {
-        await this.put('students', s);
-      }
-    }
-
-    // One-time cleanup: Remove all PhD testing data (test student records, imported PhD Excel template,
-    // uploaded PhD test PDFs/documents, and PhD testing logs) while leaving genuine future records untouched.
+    // Remove legacy local auth token keys if still present
     try {
-      const purgedFlag = await this.get('settings', 'phd_testing_data_purged_v1');
-      if (!purgedFlag || purgedFlag.value !== true) {
-        const INVALID_TEST_REGNOS = /^(committee|course|coursework|specialization|specialisation|supervisor|designation|null|undefined)$/i;
-        const removedPhdRegNos = new Set(['phd2024001', 'df202563096', 'df202499101', 'df202150021']);
-        const removedPhdNames = new Set(['dr. devendra dev', 'devendra dev', 'nitesh sharma', 'sonu kumar', 'dr. rohit chauhan', 'rohit chauhan']);
+      if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('ysaicds_session');
+      if (typeof localStorage !== 'undefined') localStorage.removeItem('ysaicds_session');
+    } catch (_) {}
 
-        const existingStudents = await this.getAll('students');
-        for (const st of existingStudents) {
-          const isPhdRecord = String(st.type || '').trim().toUpperCase() === 'PHD';
-          const isCorruptTestKey = st.regNo && INVALID_TEST_REGNOS.test(String(st.regNo).trim());
-          if (isPhdRecord || isCorruptTestKey) {
-            if (st.regNo) removedPhdRegNos.add(String(st.regNo).trim().toLowerCase());
-            if (st.name) removedPhdNames.add(String(st.name).trim().toLowerCase());
-            await this.delete('students', st.regNo);
-          }
-        }
-
-        // Remove any imported PhD Excel template/file saved in settings
-        await this.delete('settings', 'excel_template_phd_students');
-
-        // Clean dummy test PhD scholar references from tasks & deadlines
-        const existingTasks = await this.get('settings', 'tasks');
-        if (existingTasks && Array.isArray(existingTasks.value)) {
-          const cleanedTasks = existingTasks.value.filter(t => !/devendra\s+dev/i.test(String(t.text || '')));
-          if (cleanedTasks.length !== existingTasks.value.length) {
-            await this.put('settings', { ...existingTasks, value: cleanedTasks });
-          }
-        }
-        const existingDeadlines = await this.get('settings', 'deadlines');
-        if (existingDeadlines && Array.isArray(existingDeadlines.value)) {
-          const cleanedDeadlines = existingDeadlines.value.filter(d => !/devendra\s+dev/i.test(String(d.title || '')));
-          if (cleanedDeadlines.length !== existingDeadlines.value.length) {
-            await this.put('settings', { ...existingDeadlines, value: cleanedDeadlines });
-          }
-        }
-
-        // Remove any uploaded/generated test PhD documents in the documents store
-        const existingDocs = await this.getAll('documents');
-        for (const doc of existingDocs) {
-          const docRegNo = String(doc.studentRegNo || '').trim().toLowerCase();
-          const docStudentName = String(doc.studentName || '').trim().toLowerCase();
-          const docCategory = String(doc.category || '').trim().toLowerCase();
-          const docType = String(doc.docType || '').trim().toLowerCase();
-          const docName = String(doc.name || '').trim().toLowerCase();
-          const matchesRemovedScholar = (docRegNo && removedPhdRegNos.has(docRegNo)) || (docStudentName && removedPhdNames.has(docStudentName));
-          const isPhdRepoDoc = docCategory === 'phd' || docType.includes('phd');
-          const matchesSeedId = /^initial_rgc_order_|^phd2024001|^df202563096|^df202499101|^df202150021/.test(docName);
-          if (matchesRemovedScholar || isPhdRepoDoc || matchesSeedId) {
-            await this.delete('documents', doc.docId);
-          }
-        }
-
-        // Remove PhD testing activity logs while preserving login, UG/PG, faculty, staff, and system logs
-        const existingLogs = await this.getAll('activity_logs');
-        for (const log of existingLogs) {
-          const action = String(log.action || '').trim().toUpperCase();
-          const details = String(log.details || '').trim().toLowerCase();
-          const isPhdAction = action === 'DOCUMENT_INGEST' || action === 'ARCHIVE_COMMITTEE' || action === 'SET_PASSOUT';
-          const mentionsRemovedPhd =
-            details.includes('phd') ||
-            details.includes('rgc') ||
-            details.includes('rac') ||
-            Array.from(removedPhdRegNos).some(r => r && details.includes(r)) ||
-            Array.from(removedPhdNames).some(n => n && details.includes(n));
-          if (isPhdAction || (action.includes('IMPORT') && details.includes('phd')) || mentionsRemovedPhd) {
-            await this.delete('activity_logs', log.id);
-          }
-        }
-
-        await this.put('settings', {
-          key: 'phd_testing_data_purged_v1',
-          value: true,
-          purgedAt: new Date().toISOString()
-        });
-        console.log('IndexedDB Cleanup: Purged all PhD testing data; database ready for genuine records.');
-      }
-    } catch (purgeErr) {
-      console.warn('PhD testing data purge error:', purgeErr);
-    }
-
-    // Schema normalization for any genuine PhD scholars entered in the future
+    let supabase;
     try {
-      const allStudents = await this.getAll('students');
-      let migratedAny = false;
-
-      const INVALID_CORRUPT_REGNOS = /^(committee|course|coursework|specialization|specialisation|supervisor|designation|null|undefined)$/i;
-      const validByName = new Map();
-      for (const st of allStudents) {
-        if (st && st.regNo && !INVALID_CORRUPT_REGNOS.test(String(st.regNo).trim()) && st.name) {
-          validByName.set(String(st.name).trim().toLowerCase(), st);
-        }
-      }
-
-      for (const s of allStudents) {
-        if (s && s.regNo && INVALID_CORRUPT_REGNOS.test(String(s.regNo).trim())) {
-          const oldKey = s.regNo;
-          const matchValid = s.name ? validByName.get(String(s.name).trim().toLowerCase()) : null;
-          if (matchValid) {
-            if (s.vault && Object.keys(s.vault).length > 0) {
-              matchValid.vault = { ...(s.vault || {}), ...(matchValid.vault || {}) };
-            }
-            if (Array.isArray(s.vaultFiles) && s.vaultFiles.length > 0 && (!matchValid.vaultFiles || matchValid.vaultFiles.length === 0)) {
-              matchValid.vaultFiles = s.vaultFiles;
-            }
-            if (Array.isArray(s.documents) && s.documents.length > 0 && (!matchValid.documents || matchValid.documents.length === 0)) {
-              matchValid.documents = s.documents;
-            }
-            if (Array.isArray(s.progressReports) && s.progressReports.length > 0 && (!matchValid.progressReports || matchValid.progressReports.length === 0)) {
-              matchValid.progressReports = s.progressReports;
-            }
-            if (Array.isArray(s.committeeHistory) && s.committeeHistory.length > 0 && (!matchValid.committeeHistory || matchValid.committeeHistory.length === 0)) {
-              matchValid.committeeHistory = s.committeeHistory;
-            }
-            if (Array.isArray(s.phdMarks) && s.phdMarks.length > 0 && (!matchValid.phdMarks || matchValid.phdMarks.length === 0)) {
-              matchValid.phdMarks = s.phdMarks;
-            }
-            await this.put('students', matchValid);
-            await this.delete('students', oldKey);
-            migratedAny = true;
-            continue;
-          }
-
-          const emailIdMatch = s.email ? String(s.email).trim().match(/^([a-z0-9]+)@shooliniuniversity\.com$/i) : null;
-          if (emailIdMatch) {
-            s.regNo = emailIdMatch[1].toUpperCase();
-            delete s.email;
-            if (s.specialization && (/\bfor\s+conducting\s+research\s+work\b/i.test(s.specialization) || /\b(?:PHD|DF)\d+\s+Prof\b/i.test(s.specialization) || /^(?:Ph\.?D\.?\s+)?(?:Reg\.?|Registration|Course|Committee|Name|No\.?|Scholar|Candidate)$/i.test(s.specialization.trim()))) {
-              delete s.specialization;
-            }
-            if (s.courseName && /\bfor\s+conducting\s+research\s+work\b/i.test(s.courseName)) {
-              s.courseName = s.courseName.replace(/\s+for\s+conducting\s+research\s+work.*$/i, '').trim();
-            }
-            if (s.courseName && /\b(?:PHD|DF)\d+\s+Prof\b/i.test(s.courseName)) {
-              s.courseName = s.courseName.replace(/\s+(?:PHD|DF)\d+.*$/i, '').trim();
-            }
-            await this.put('students', s);
-            await this.delete('students', oldKey);
-            validByName.set(String(s.name || '').trim().toLowerCase(), s);
-            migratedAny = true;
-            continue;
-          }
-
-          await this.delete('students', oldKey);
-          migratedAny = true;
-          continue;
-        }
-
-        if (s.type === 'PhD') {
-          let updated = false;
-
-          if (s.researchArea !== undefined) {
-            s.specialization = s.researchArea;
-            delete s.researchArea;
-            updated = true;
-          }
-          if (s.enrollNo !== undefined) {
-            delete s.enrollNo;
-            updated = true;
-          }
-          if (s.email && s.regNo && s.email.trim().toLowerCase() === `${String(s.regNo).trim().toLowerCase()}@shooliniuniversity.com`) {
-            delete s.email;
-            updated = true;
-          }
-          if (s.specialization && (
-            /\bfor\s+conducting\s+research\s+work\b/i.test(s.specialization) ||
-            /\b(?:PHD|DF)\d+\s+Prof\b/i.test(s.specialization) ||
-            /^(?:Ph\.?D\.?\s+)?(?:Reg\.?|Registration|Course|Committee|Name|No\.?|Scholar|Candidate)$/i.test(s.specialization.trim())
-          )) {
-            delete s.specialization;
-            updated = true;
-          }
-          if (s.courseName && /\bfor\s+conducting\s+research\s+work\b/i.test(s.courseName)) {
-            s.courseName = s.courseName.replace(/\s+for\s+conducting\s+research\s+work.*$/i, '').trim();
-            updated = true;
-          }
-          if (s.courseName && /\b(?:PHD|DF)\d+\s+Prof\b/i.test(s.courseName)) {
-            s.courseName = s.courseName.replace(/\s+(?:PHD|DF)\d+.*$/i, '').trim();
-            updated = true;
-          }
-          if (!Array.isArray(s.modifications)) {
-            s.modifications = [];
-            updated = true;
-          }
-          if (!Array.isArray(s.committeeHistory)) {
-            s.committeeHistory = [];
-            updated = true;
-          }
-          if (Array.isArray(s.progressReports)) {
-            s.progressReports.forEach(pr => {
-              if (pr.status === 'approved' || pr.status === 'submitted') {
-                pr.status = 'Submitted';
-                updated = true;
-              } else if (pr.status === 'pending' || !pr.status) {
-                pr.status = 'Not Submitted';
-                updated = true;
-              }
-            });
-          }
-
-          if (updated) {
-            await this.put('students', s);
-            migratedAny = true;
-          }
-        }
-      }
-      if (migratedAny) {
-        console.log('IndexedDB Migration: Successfully updated PhD scholars with required profile, committee history, and progress records.');
-      }
-    } catch (migError) {
-      console.error('IndexedDB Migration Error:', migError);
+      supabase = await ensureSupabaseClient();
+    } catch (err) {
+      console.warn('Supabase client not yet initialized:', err?.message || err);
+      return;
     }
 
-    if (onProgress) onProgress('Checking system settings...');
-    const settings = await this.getAll('settings');
-    if (settings.length === 0) {
-      await this.put('settings', {
-        key: 'notices',
-        value: [
-          { id: 1, title: 'PhD Thesis Synopsis Presentation Schedule', date: '2026-07-02', desc: 'The synopsis presentations for the current PhD cohort will start from July 15th, 2026. All RGC members are requested to attend.', attachment: null },
-          { id: 2, title: 'NOC Guidelines for Summer Internships', date: '2026-06-28', desc: 'Students applying for summer internships must submit their company offer letters along with the NOC request form to the Department Admin.', attachment: null },
-          { id: 3, title: 'Guest Lecture: AI Trends in 2026', date: '2026-06-25', desc: 'A guest lecture on "Emerging Trends in Generative AI" will be held on July 8th in Seminar Hall 3.', attachment: null }
-        ]
-      });
-
-      await this.put('settings', {
-        key: 'tasks',
-        value: [
-          { id: 2, text: 'Verify internship NOC request from Sneha Mehta', deadline: '2026-07-08', status: 'pending' },
-          { id: 3, text: 'Approve RGC panel selection letters', deadline: '2026-07-12', status: 'pending' }
-        ]
-      });
-
-      await this.put('settings', {
-        key: 'deadlines',
-        value: [
-          { id: 2, title: 'Thesis Submission - Sneha Mehta', date: '2026-08-20' }
-        ]
-      });
+    // Only verify cloud tables when an authenticated Supabase user session exists
+    const authUser = await getCurrentAuthContext(supabase);
+    if (!authUser) {
+      if (onProgress) onProgress('Ready for Supabase Sign In...');
+      return;
     }
-    if (onProgress) onProgress('Checking faculty directory...');
-    const faculty = await this.getAll('faculty');
-    if (faculty.length === 0) {
-      if (onProgress) onProgress('Seeding faculty profiles...');
-      const defaultFaculty = [
-        {
-          facultyId: 'SU120',
-          name: 'Prof. (Dr.) Pankaj Vaidya',
-          designation: 'Professor (HOS)',
-          qualification: 'Ph.D. in Computer Science',
-          specialization: 'Artificial Intelligence',
-          email: 'pankaj.vaidya@shooliniuniversity.com',
-          mobile: '7018504231',
-          officeDetails: 'Block C, Room 301',
-          joiningDate: '2010-08-13',
-          photo: '',
-          documents: [],
-          faculty_type: 'CSE'
-        },
-        {
-          facultyId: 'SU1143',
-          name: 'Dr. Raj Kumar',
-          designation: 'Associate Professor',
-          qualification: 'Ph.D. in Computer Science',
-          specialization: 'Machine Learning',
-          email: 'raj.kumar@shooliniuniversity.com',
-          mobile: '9815192970',
-          officeDetails: 'Block C, Room 302',
-          joiningDate: '2015-07-15',
-          photo: '',
-          documents: [],
-          faculty_type: 'CSE'
-        },
-        {
-          facultyId: 'SU2045',
-          name: 'Dr. Ramesh Kumar',
-          designation: 'Associate Professor',
-          qualification: 'Ph.D. in Mathematics',
-          specialization: 'Discrete Mathematics',
-          email: 'ramesh.kumar@shooliniuniversity.com',
-          mobile: '9876543204',
-          officeDetails: 'Block B, Room 204',
-          joiningDate: '2018-05-10',
-          photo: '',
-          documents: [],
-          faculty_type: 'Mathematics'
-        },
-        {
-          facultyId: 'SU2099',
-          name: 'Prof. Anil Joshi',
-          designation: 'Professor',
-          qualification: 'Ph.D. in Applied Mathematics',
-          specialization: 'Linear Algebra & Statistics',
-          email: 'anil.joshi@shooliniuniversity.com',
-          mobile: '9876543209',
-          officeDetails: 'Block B, Room 205',
-          joiningDate: '2012-04-12',
-          photo: '',
-          documents: [],
-          faculty_type: 'Mathematics'
+
+    if (onProgress) onProgress('Verifying cloud settings & faculty schema...');
+    try {
+      const allFaculty = await this.getAll('faculty');
+      for (const fac of allFaculty) {
+        if (!fac.faculty_type) {
+          const spec = String(fac.specialization || '').toLowerCase();
+          const dept = String(fac.department || '').toLowerCase();
+          const des = String(fac.designation || '').toLowerCase();
+          fac.faculty_type = (spec.includes('math') || dept.includes('math') || des.includes('math')) ? 'Mathematics' : 'CSE';
+          await this.put('faculty', fac);
         }
-      ];
-      for (const f of defaultFaculty) {
-        await this.put('faculty', f);
       }
-    }
-
-    if (onProgress) onProgress('Checking staff directory...');
-    const staff = await this.getAll('staff');
-    if (staff.length === 0) {
-      if (onProgress) onProgress('Seeding staff profiles...');
-      const defaultStaff = [
-        { staffId: 'SU251', name: 'Er. Raj Kumar', designation: 'Lab Technician', mobile: '98164-81695', joiningDate: '2011-11-01', photo: '', documents: [], srNo: '1' },
-        { staffId: 'SU5147', name: 'Mr. Saurabh Sharma', designation: 'Office Assistant', mobile: '70186-94873', joiningDate: '2020-03-17', photo: '', documents: [], srNo: '2' },
-        { staffId: 'SU364', name: 'Mr. Dinesh Kashyap', designation: 'Lab Technician', mobile: '82196-66496', joiningDate: '2012-08-14', photo: '', documents: [], srNo: '3' },
-        { staffId: 'SU5090', name: 'Mr. Sanjay', designation: 'Lab Technician', mobile: '62840-45713', joiningDate: '', photo: '', documents: [], srNo: '4' },
-        { staffId: 'SU975', name: 'Mrs. Sapna Jaiswal', designation: 'Business Analyst', mobile: '89883-37862', joiningDate: '', photo: '', documents: [], srNo: '5' },
-        { staffId: 'SU1291', name: 'Mrs. Diksha Garg', designation: 'Lab Technician', mobile: '70183-97483', joiningDate: '', photo: '', documents: [], srNo: '6' },
-        { staffId: 'SU1548', name: 'Mr. Narender', designation: 'Lab Technician', mobile: '78761-82499', joiningDate: '2025-05-15', photo: '', documents: [], srNo: '7' }
-      ];
-      for (const s of defaultStaff) {
-        await this.put('staff', s);
-      }
-    }
-
-    if (onProgress) onProgress('Verifying faculty schemas...');
-    // Idempotent Migration: Ensure all faculty records have faculty_type set to 'CSE' or 'Mathematics'
-    const allFaculty = await this.getAll('faculty');
-    for (const fac of allFaculty) {
-      if (!fac.faculty_type) {
-        const spec = String(fac.specialization || '').toLowerCase();
-        const dept = String(fac.department || '').toLowerCase();
-        const des = String(fac.designation || '').toLowerCase();
-        
-        if (spec.includes('math') || dept.includes('math') || des.includes('math')) {
-          fac.faculty_type = 'Mathematics';
-        } else {
-          fac.faculty_type = 'CSE';
-        }
-        await this.put('faculty', fac);
-      }
+    } catch (err) {
+      console.warn('Cloud init check note:', err?.message || err);
     }
   }
 
-  // Get all items in a store
+  // Get all items in a cloud table
   static async getAll(storeName) {
-    const db = await this.open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, 'readonly');
-      const store = tx.objectStore(storeName);
-      const request = store.getAll();
-      request.onsuccess = () => {
-        db.close();
-        resolve(request.result);
-      };
-      request.onerror = () => {
-        db.close();
-        reject(request.error);
-      };
-    });
-  }
+    const supabase = await ensureSupabaseClient();
 
-  // Get a single item
-  static async get(storeName, key) {
-    const db = await this.open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, 'readonly');
-      const store = tx.objectStore(storeName);
-      const request = store.get(key);
-      request.onsuccess = () => {
-        db.close();
-        resolve(request.result);
-      };
-      request.onerror = () => {
-        db.close();
-        reject(request.error);
-      };
-    });
-  }
-
-  // Add or update an item
-  static async put(storeName, value) {
-    const db = await this.open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, 'readwrite');
-      const store = tx.objectStore(storeName);
-      const request = store.put(value);
-      request.onsuccess = () => {
-        db.close();
-        resolve(request.result);
-      };
-      request.onerror = () => {
-        db.close();
-        reject(request.error);
-      };
-    });
-  }
-
-  // Delete an item
-  static async delete(storeName, key) {
-    const db = await this.open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, 'readwrite');
-      const store = tx.objectStore(storeName);
-      const request = store.delete(key);
-      request.onsuccess = () => {
-        db.close();
-        resolve(true);
-      };
-      request.onerror = () => {
-        db.close();
-        reject(request.error);
-      };
-    });
-  }
-
-  // Log activities
-  static async addLog(userId, userName, action, details) {
-    const log = {
-      userId,
-      userName,
-      action,
-      details,
-      timestamp: new Date().toISOString()
-    };
-    try {
-      await this.put('activity_logs', log);
-    } catch (e) {
-      console.error('Failed to write activity log', e);
+    switch (storeName) {
+      case 'students': {
+        const { data, error } = await supabase
+          .from('students')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) throw new Error(error.message);
+        return (data || []).map(fromSupabaseStudentRow);
+      }
+      case 'faculty': {
+        const { data, error } = await supabase
+          .from('faculty')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) throw new Error(error.message);
+        return (data || []).map(fromSupabaseFacultyRow);
+      }
+      case 'staff': {
+        const { data, error } = await supabase
+          .from('staff')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) throw new Error(error.message);
+        return (data || []).map(fromSupabaseStaffRow);
+      }
+      case 'documents': {
+        const { data, error } = await supabase
+          .from('documents')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) throw new Error(error.message);
+        return (data || []).map(fromSupabaseDocumentRow);
+      }
+      case 'templates': {
+        const { data, error } = await supabase
+          .from('templates')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) throw new Error(error.message);
+        return (data || []).map(fromSupabaseTemplateRow);
+      }
+      case 'activity_logs': {
+        const { data, error } = await supabase
+          .from('activity_logs')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) {
+          // Non-super-admin users cannot read activity_logs under RLS; return empty cleanly
+          return [];
+        }
+        return (data || []).map(r => ({
+          id: r.id,
+          userId: r.username || r.user_id || 'SYSTEM',
+          username: r.username || '',
+          userName: r.user_name || r.username || 'System',
+          action: r.action,
+          details: r.details || '',
+          timestamp: r.created_at
+        }));
+      }
+      case 'settings': {
+        const { data, error } = await supabase
+          .from('app_settings')
+          .select('key, value');
+        if (error) throw new Error(error.message);
+        return (data || []).map(r => ({ key: r.key, value: r.value }));
+      }
+      case 'users': {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id, email, full_name, role, status, created_at')
+          .order('created_at', { ascending: true });
+        if (error) throw new Error(error.message);
+        return (data || []).map(fromSupabaseProfileRow);
+      }
+      case 'faculty_student_assignments': {
+        const { data, error } = await supabase
+          .from('faculty_student_assignments')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) throw new Error(error.message);
+        return (data || []).map(fromSupabaseAssignmentRow);
+      }
+      default:
+        throw new Error(`Unknown store: ${storeName}`);
     }
   }
 
-  // Export database
+  // Get a single record by primary key
+  static async get(storeName, key) {
+    if (key === undefined || key === null || key === '') return undefined;
+    const supabase = await ensureSupabaseClient();
+
+    switch (storeName) {
+      case 'students': {
+        const { data, error } = await supabase
+          .from('students')
+          .select('*')
+          .eq('reg_no', String(key).trim())
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return fromSupabaseStudentRow(data);
+      }
+      case 'faculty': {
+        const { data, error } = await supabase
+          .from('faculty')
+          .select('*')
+          .eq('faculty_id', String(key).trim())
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return fromSupabaseFacultyRow(data);
+      }
+      case 'staff': {
+        const { data, error } = await supabase
+          .from('staff')
+          .select('*')
+          .eq('staff_id', String(key).trim())
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return fromSupabaseStaffRow(data);
+      }
+      case 'documents': {
+        const { data, error } = await supabase
+          .from('documents')
+          .select('*')
+          .eq('doc_id', String(key).trim())
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return fromSupabaseDocumentRow(data);
+      }
+      case 'templates': {
+        const { data, error } = await supabase
+          .from('templates')
+          .select('*')
+          .eq('template_id', String(key).trim())
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return fromSupabaseTemplateRow(data);
+      }
+      case 'settings': {
+        const { data, error } = await supabase
+          .from('app_settings')
+          .select('key, value')
+          .eq('key', String(key))
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return data ? { key: data.key, value: data.value } : undefined;
+      }
+      case 'users': {
+        const col = isUuid(key) ? 'id' : 'email';
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id, email, full_name, role, status, created_at')
+          .eq(col, String(key).trim())
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return fromSupabaseProfileRow(data);
+      }
+      case 'activity_logs': {
+        const { data, error } = await supabase
+          .from('activity_logs')
+          .select('*')
+          .eq('id', key)
+          .maybeSingle();
+        if (error) return undefined;
+        return data ? {
+          id: data.id,
+          userId: data.username,
+          username: data.username,
+          userName: data.user_name,
+          action: data.action,
+          details: data.details,
+          timestamp: data.created_at
+        } : undefined;
+      }
+      default:
+        throw new Error(`Unknown store: ${storeName}`);
+    }
+  }
+
+  // Upsert a record into cloud database (offloading binary attachments to Supabase Storage)
+  static async put(storeName, value) {
+    const supabase = await ensureSupabaseClient();
+    const authUser = await getCurrentAuthContext(supabase);
+
+    switch (storeName) {
+      case 'students': {
+        const prepared = await offloadStudentBinariesToStorage(value);
+        const row = toSupabaseStudentRow(prepared);
+        const { error } = await supabase
+          .from('students')
+          .upsert(row, { onConflict: 'reg_no' });
+        if (error) throw new Error(error.message);
+
+        // Best-effort sync of supervisor / co-supervisor mappings to faculty_student_assignments
+        try {
+          await this.syncStudentSupervisorAssignments(prepared);
+        } catch (syncErr) {
+          console.warn('Assignment sync note:', syncErr?.message || syncErr);
+        }
+        return row.reg_no;
+      }
+      case 'faculty': {
+        const prepared = await offloadPersonBinariesToStorage('faculty', value.facultyId, value);
+        const row = toSupabaseFacultyRow(prepared);
+        const { error } = await supabase
+          .from('faculty')
+          .upsert(row, { onConflict: 'faculty_id' });
+        if (error) throw new Error(error.message);
+        return row.faculty_id;
+      }
+      case 'staff': {
+        const prepared = await offloadPersonBinariesToStorage('staff', value.staffId, value);
+        const row = toSupabaseStaffRow(prepared);
+        const { error } = await supabase
+          .from('staff')
+          .upsert(row, { onConflict: 'staff_id' });
+        if (error) throw new Error(error.message);
+        return row.staff_id;
+      }
+      case 'documents': {
+        const clone = structuredClone(value);
+        const docId = String(clone.docId || `DOC_${Date.now()}`).trim();
+        const safeCat = VaultStorage.sanitizeSegment(clone.category || 'Others', 'Others');
+        const safeName = VaultStorage.sanitizeSegment(clone.name || `${docId}.pdf`, `${docId}.pdf`);
+
+        let storagePath = clone.storagePath || '';
+        let fileSize = clone.fileSize || 0;
+        let mimeType = clone.mimeType || '';
+
+        if (isInlineBinaryData(clone.fileBase64)) {
+          const blob = VaultStorage.dataURLtoBlob(clone.fileBase64);
+          if (blob) {
+            fileSize = blob.size;
+            mimeType = blob.type || mimeType;
+          }
+          const storageRef = await VaultStorage.uploadFile(
+            `repository/${safeCat}/${docId}_${safeName}`,
+            clone.fileBase64,
+            mimeType
+          );
+          storagePath = VaultStorage.extractPath(storageRef);
+          clone.fileBase64 = storageRef;
+        } else if (VaultStorage.isStorageRef(clone.fileBase64)) {
+          storagePath = VaultStorage.extractPath(clone.fileBase64);
+        }
+
+        // Validate optional student FK so manual non-DB entries don't violate foreign key
+        let validStudentRegNo = null;
+        if (clone.studentRegNo && String(clone.studentRegNo).trim()) {
+          const candidateReg = String(clone.studentRegNo).trim();
+          const { data: stuExists } = await supabase
+            .from('students')
+            .select('reg_no')
+            .eq('reg_no', candidateReg)
+            .maybeSingle();
+          if (stuExists?.reg_no) validStudentRegNo = stuExists.reg_no;
+        }
+
+        const row = {
+          doc_id: docId,
+          student_reg_no: validStudentRegNo,
+          faculty_id: clone.facultyId || null,
+          staff_id: clone.staffId || null,
+          file_name: clone.name || docId,
+          storage_path: storagePath,
+          bucket_name: STORAGE_BUCKET,
+          category: clone.category || 'Others',
+          mime_type: mimeType || null,
+          file_size: fileSize || null,
+          uploaded_by: authUser?.id || null,
+          metadata: clone
+        };
+
+        const { error } = await supabase
+          .from('documents')
+          .upsert(row, { onConflict: 'doc_id' });
+        if (error) throw new Error(error.message);
+        return row.doc_id;
+      }
+      case 'templates': {
+        const clone = structuredClone(value);
+        const tid = String(clone.templateId || `TMPL_${Date.now()}`).trim();
+        let latestStoragePath = clone.storagePath || '';
+
+        if (isInlineBinaryData(clone.fileContent)) {
+          const safeName = VaultStorage.sanitizeSegment(`${clone.name || tid}.docx`);
+          const ref = await VaultStorage.uploadFile(`templates/${tid}/${Date.now()}_${safeName}`, clone.fileContent);
+          clone.fileContent = ref;
+          latestStoragePath = VaultStorage.extractPath(ref);
+        }
+
+        if (Array.isArray(clone.versions)) {
+          for (let i = 0; i < clone.versions.length; i++) {
+            const v = clone.versions[i];
+            if (v && isInlineBinaryData(v.fileContent)) {
+              const safeName = VaultStorage.sanitizeSegment(v.fileName || `v${v.version || i + 1}.docx`);
+              const ref = await VaultStorage.uploadFile(
+                `templates/${tid}/v${v.version || i + 1}_${Date.now()}_${safeName}`,
+                v.fileContent
+              );
+              v.fileContent = ref;
+              latestStoragePath = VaultStorage.extractPath(ref);
+            } else if (v && VaultStorage.isStorageRef(v.fileContent)) {
+              latestStoragePath = VaultStorage.extractPath(v.fileContent);
+            }
+          }
+        }
+
+        const row = {
+          template_id: tid,
+          name: clone.name || tid,
+          category: clone.category || null,
+          storage_path: latestStoragePath || null,
+          content: clone,
+          is_active: clone.isActive !== false,
+          created_by: authUser?.id || null,
+          updated_at: new Date().toISOString()
+        };
+
+        const { error } = await supabase
+          .from('templates')
+          .upsert(row, { onConflict: 'template_id' });
+        if (error) throw new Error(error.message);
+        return row.template_id;
+      }
+      case 'settings': {
+        const row = {
+          key: String(value.key),
+          value: value.value ?? {},
+          updated_by: authUser?.id || null,
+          updated_at: new Date().toISOString()
+        };
+        const { error } = await supabase
+          .from('app_settings')
+          .upsert(row, { onConflict: 'key' });
+        if (error) throw new Error(error.message);
+        return row.key;
+      }
+      case 'activity_logs': {
+        const row = {
+          user_id: authUser?.id || null,
+          username: value.userId || value.username || authUser?.email || 'SYSTEM',
+          user_name: value.userName || value.name || 'System',
+          action: value.action || 'EVENT',
+          details: value.details || ''
+        };
+        const { data, error } = await supabase
+          .from('activity_logs')
+          .insert(row)
+          .select('id')
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        return data?.id;
+      }
+      case 'users': {
+        const email = String(value.email || value.username || '').trim();
+        if (!email) throw new Error('User email is required.');
+        if (email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase() && (value.role !== 'super_admin' || value.status !== 'active')) {
+          throw new Error('The primary Super Admin account cannot be downgraded or deactivated.');
+        }
+
+        const existing = await this.get('users', value.id || email);
+        if (!existing) {
+          throw new Error('New users must be registered/invited through Supabase Auth so they receive a valid Auth user ID before updating their profile role.');
+        }
+
+        const { error } = await supabase
+          .from('profiles')
+          .update({
+            full_name: value.name || value.full_name || existing.name,
+            role: value.role || existing.role,
+            status: value.status || existing.status,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', existing.id);
+        if (error) throw new Error(error.message);
+        return existing.email;
+      }
+      default:
+        throw new Error(`Unknown store: ${storeName}`);
+    }
+  }
+
+  // Delete a record (and clean up associated Storage files where applicable)
+  static async delete(storeName, key) {
+    const supabase = await ensureSupabaseClient();
+
+    switch (storeName) {
+      case 'students': {
+        const existing = await this.get('students', key);
+        if (existing) {
+          const refs = VaultStorage.collectStorageRefs(existing);
+          for (const ref of refs) {
+            await VaultStorage.deleteFile(ref);
+          }
+        }
+        // Clean up any documents rows linked directly to this student
+        const { data: linkedDocs } = await supabase
+          .from('documents')
+          .select('doc_id, storage_path, bucket_name')
+          .eq('student_reg_no', String(key).trim());
+        for (const ld of (linkedDocs || [])) {
+          if (ld.storage_path) await VaultStorage.deleteFile(`sb://${ld.bucket_name || STORAGE_BUCKET}/${ld.storage_path}`);
+          await supabase.from('documents').delete().eq('doc_id', ld.doc_id);
+        }
+
+        const { error } = await supabase.from('students').delete().eq('reg_no', String(key).trim());
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      case 'faculty': {
+        const existing = await this.get('faculty', key);
+        if (existing) {
+          const refs = VaultStorage.collectStorageRefs(existing);
+          for (const ref of refs) {
+            await VaultStorage.deleteFile(ref);
+          }
+        }
+        const { error } = await supabase.from('faculty').delete().eq('faculty_id', String(key).trim());
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      case 'staff': {
+        const existing = await this.get('staff', key);
+        if (existing) {
+          const refs = VaultStorage.collectStorageRefs(existing);
+          for (const ref of refs) {
+            await VaultStorage.deleteFile(ref);
+          }
+        }
+        const { error } = await supabase.from('staff').delete().eq('staff_id', String(key).trim());
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      case 'documents': {
+        const existing = await this.get('documents', key);
+        if (existing?.storagePath) {
+          await VaultStorage.deleteFile(`sb://${existing.bucketName || STORAGE_BUCKET}/${existing.storagePath}`);
+        } else if (existing?.fileBase64 && VaultStorage.isStorageRef(existing.fileBase64)) {
+          await VaultStorage.deleteFile(existing.fileBase64);
+        }
+        const { error } = await supabase.from('documents').delete().eq('doc_id', String(key).trim());
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      case 'templates': {
+        const existing = await this.get('templates', key);
+        if (existing) {
+          const refs = VaultStorage.collectStorageRefs(existing);
+          for (const ref of refs) {
+            await VaultStorage.deleteFile(ref);
+          }
+        }
+        const { error } = await supabase.from('templates').delete().eq('template_id', String(key).trim());
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      case 'settings': {
+        const { error } = await supabase.from('app_settings').delete().eq('key', String(key));
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      case 'activity_logs': {
+        const { error } = await supabase.from('activity_logs').delete().eq('id', key);
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      case 'users': {
+        const existing = await this.get('users', key);
+        if (!existing) return false;
+        if (String(existing.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) {
+          throw new Error('The primary Super Admin account cannot be deactivated or deleted.');
+        }
+        const { error } = await supabase
+          .from('profiles')
+          .update({ status: 'inactive', updated_at: new Date().toISOString() })
+          .eq('id', existing.id);
+        if (error) throw new Error(error.message);
+        return true;
+      }
+      default:
+        throw new Error(`Unknown store: ${storeName}`);
+    }
+  }
+
+  // Faculty-Student Mapping CRUD (Phase 3)
+  static async getFacultyStudentAssignments(studentRegNo = null) {
+    const supabase = await ensureSupabaseClient();
+    let query = supabase
+      .from('faculty_student_assignments')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (studentRegNo) {
+      query = query.eq('student_reg_no', String(studentRegNo).trim());
+    }
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return (data || []).map(fromSupabaseAssignmentRow);
+  }
+
+  static async saveFacultyStudentAssignment({ studentRegNo, facultyId = null, facultyUserId = null, facultyEmail = '', assignmentType, notes = '' }) {
+    const supabase = await ensureSupabaseClient();
+    const authUser = await getCurrentAuthContext(supabase);
+    const cleanReg = String(studentRegNo || '').trim();
+    if (!cleanReg) throw new Error('Student registration number is required for assignment.');
+    if (!['research_supervisor', 'co_supervisor', 'academic_assignment'].includes(assignmentType)) {
+      throw new Error('Invalid assignment type.');
+    }
+
+    let resolvedEmail = String(facultyEmail || '').trim().toLowerCase() || null;
+    let resolvedUserId = facultyUserId || null;
+
+    if (facultyId && !resolvedEmail) {
+      const fac = await this.get('faculty', facultyId);
+      if (fac?.email) resolvedEmail = String(fac.email).trim().toLowerCase();
+    }
+
+    if (resolvedEmail && !resolvedUserId) {
+      try {
+        const prof = await this.get('users', resolvedEmail);
+        if (prof?.id) resolvedUserId = prof.id;
+      } catch (_) {}
+    }
+
+    // Avoid duplicates for the same (student, faculty, assignment_type)
+    const existingList = await this.getFacultyStudentAssignments(cleanReg);
+    const duplicate = existingList.find(a =>
+      a.assignmentType === assignmentType &&
+      ((facultyId && a.facultyId === facultyId) || (resolvedEmail && a.facultyEmail && a.facultyEmail.toLowerCase() === resolvedEmail))
+    );
+    if (duplicate) {
+      const { data, error } = await supabase
+        .from('faculty_student_assignments')
+        .update({
+          faculty_user_id: resolvedUserId || duplicate.facultyUserId || null,
+          faculty_email: resolvedEmail || duplicate.facultyEmail || null,
+          notes: notes || duplicate.notes || '',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', duplicate.id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return fromSupabaseAssignmentRow(data);
+    }
+
+    const row = {
+      student_reg_no: cleanReg,
+      faculty_id: facultyId || null,
+      faculty_user_id: resolvedUserId || null,
+      faculty_email: resolvedEmail,
+      assignment_type: assignmentType,
+      notes: notes || '',
+      assigned_by: authUser?.id || null
+    };
+    const { data, error } = await supabase
+      .from('faculty_student_assignments')
+      .insert(row)
+      .select('*')
+      .single();
+    if (error) throw new Error(error.message);
+    return fromSupabaseAssignmentRow(data);
+  }
+
+  static async deleteFacultyStudentAssignment(assignmentId) {
+    const supabase = await ensureSupabaseClient();
+    const { error } = await supabase
+      .from('faculty_student_assignments')
+      .delete()
+      .eq('id', assignmentId);
+    if (error) throw new Error(error.message);
+    return true;
+  }
+
+  static async syncStudentSupervisorAssignments(student) {
+    if (!student || !student.regNo) return;
+    const supabase = await ensureSupabaseClient();
+    const authUser = await getCurrentAuthContext(supabase);
+    if (!authUser) return;
+
+    // Only admins can write faculty_student_assignments under RLS
+    const myProfile = await this.get('users', authUser.id).catch(() => null);
+    if (!myProfile || !['super_admin', 'dept_admin'].includes(myProfile.role)) return;
+
+    const allFaculty = await this.getAll('faculty').catch(() => []);
+    if (!allFaculty.length) return;
+
+    const matchFaculty = (rawName) => {
+      const target = normalizePersonNameForMatch(rawName);
+      if (!target) return null;
+      return allFaculty.find(f => {
+        const fn = normalizePersonNameForMatch(f.name);
+        return fn === target || (f.email && f.email.toLowerCase() === String(rawName || '').trim().toLowerCase());
+      }) || null;
+    };
+
+    const supName = student.racSupervisor || student.supervisor || '';
+    const supFac = matchFaculty(supName);
+    if (supFac) {
+      await this.saveFacultyStudentAssignment({
+        studentRegNo: student.regNo,
+        facultyId: supFac.facultyId,
+        facultyEmail: supFac.email || '',
+        assignmentType: 'research_supervisor',
+        notes: 'Synced from student supervisor record'
+      });
+    }
+
+    const coSupFac = matchFaculty(student.coSupervisor || '');
+    if (coSupFac) {
+      await this.saveFacultyStudentAssignment({
+        studentRegNo: student.regNo,
+        facultyId: coSupFac.facultyId,
+        facultyEmail: coSupFac.email || '',
+        assignmentType: 'co_supervisor',
+        notes: 'Synced from student co-supervisor record'
+      });
+    }
+  }
+
+  // Log activities to Supabase activity_logs
+  static async addLog(userId, userName, action, details) {
+    try {
+      await this.put('activity_logs', {
+        userId,
+        userName,
+        action,
+        details,
+        timestamp: new Date().toISOString()
+      });
+    } catch (e) {
+      console.warn('Activity log note:', e?.message || e);
+    }
+  }
+
+  // Export full cloud database backup JSON
   static async exportBackup() {
     const backup = {};
-    const stores = ['users', 'students', 'faculty', 'staff', 'documents', 'templates', 'activity_logs', 'settings'];
+    const stores = ['students', 'faculty', 'staff', 'documents', 'templates', 'faculty_student_assignments', 'activity_logs', 'settings'];
     for (const store of stores) {
-      backup[store] = await this.getAll(store);
+      backup[store] = await this.getAll(store).catch(() => []);
     }
     return JSON.stringify(backup, null, 2);
   }
 
-  // Restore database
+  // Restore cloud database records from JSON backup
   static async importBackup(backupJSON) {
     const backup = JSON.parse(backupJSON);
-    const db = await this.open();
-    
-    // Clear and restore each store
-    const stores = Object.keys(backup);
-    for (const storeName of stores) {
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
-        const clearReq = store.clear();
-        clearReq.onsuccess = () => {
-          let count = 0;
-          const items = backup[storeName];
-          if (items.length === 0) {
-            resolve();
-            return;
-          }
-          items.forEach(item => {
-            const addReq = store.put(item);
-            addReq.onsuccess = () => {
-              count++;
-              if (count === items.length) resolve();
-            };
-            addReq.onerror = (e) => reject(e.target.error);
-          });
-        };
-        clearReq.onerror = (e) => reject(e.target.error);
-      });
+    const orderedStores = ['students', 'faculty', 'staff', 'templates', 'documents', 'settings'];
+
+    for (const storeName of orderedStores) {
+      const items = backup[storeName];
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        await this.put(storeName, item);
+      }
     }
-    db.close();
-    await this.addLog('SYSTEM', 'System', 'RESTORE_BACKUP', 'Database successfully restored from JSON backup.');
+
+    if (Array.isArray(backup.faculty_student_assignments)) {
+      for (const a of backup.faculty_student_assignments) {
+        if (a?.studentRegNo && a?.assignmentType) {
+          await this.saveFacultyStudentAssignment(a).catch(() => {});
+        }
+      }
+    }
+
+    await this.addLog('SYSTEM', 'System', 'RESTORE_BACKUP', 'Cloud database successfully restored from JSON backup.');
   }
 
-  // Restore database to pristine default seed lists
+  // Clean data reset (never introduces demo records and never deletes auth/profiles/templates)
   static async resetToDefaultSeed() {
-    const db = await this.open();
-    const stores = ['users', 'students', 'faculty', 'staff', 'documents', 'templates', 'activity_logs', 'settings'];
-    
-    // Clear all stores
-    for (const storeName of stores) {
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
-        const clearReq = store.clear();
-        clearReq.onsuccess = () => resolve();
-        clearReq.onerror = (e) => reject(e.target.error);
-      });
+    const storesToClear = ['documents', 'faculty_student_assignments', 'students', 'faculty', 'staff'];
+    const supabase = await ensureSupabaseClient();
+
+    for (const st of storesToClear) {
+      if (st === 'faculty_student_assignments') {
+        const list = await this.getAll(st);
+        for (const row of list) {
+          await this.deleteFacultyStudentAssignment(row.id);
+        }
+      } else {
+        const keyProp = st === 'students' ? 'regNo' : st === 'faculty' ? 'facultyId' : st === 'staff' ? 'staffId' : 'docId';
+        const list = await this.getAll(st);
+        for (const item of list) {
+          await this.delete(st, item[keyProp]);
+        }
+      }
     }
-    db.close();
-    
-    // Seed new default lists
-    await this.init();
-    await this.addLog('SYSTEM', 'System', 'RESET_SEED', 'Database successfully reset to default seeded profiles.');
+
+    await this.put('settings', { key: 'notices', value: [] });
+    await this.put('settings', { key: 'tasks', value: [] });
+    await this.put('settings', { key: 'deadlines', value: [] });
+    await supabase.auth.getSession();
+    await this.addLog('SYSTEM', 'System', 'CLEAN_RESET', 'Cloud database cleared cleanly while preserving Super Admin, schemas, RLS, and templates.');
   }
 
   // Append a modification entry to a student's audit trail
@@ -733,7 +1190,7 @@ export class VaultDB {
       student.designation = 'PhD Graduate / Alumnus';
       if (passOutData.degreeAwardDate) student.degreeAwardDate = passOutData.degreeAwardDate;
       if (passOutData.thesisApprovalRef) student.thesisApprovalRef = passOutData.thesisApprovalRef;
-      
+
       const entry = {
         date: new Date().toISOString().split('T')[0],
         timestamp: new Date().toISOString(),
@@ -766,7 +1223,6 @@ export class VaultDB {
     if (!Array.isArray(student.committeeHistory)) student.committeeHistory = [];
     if (!Array.isArray(student.modifications)) student.modifications = [];
 
-    // Archive current active committee into committeeHistory
     const previousSnapshot = {
       orderNumber: student.orderNumber || 'Previous Order',
       allocationDate: student.guideAllocationDate || student.admissionDate || 'N/A',
@@ -781,7 +1237,6 @@ export class VaultDB {
     };
     student.committeeHistory.unshift(previousSnapshot);
 
-    // Update active committee details
     if (newCommitteeData.supervisor) {
       student.supervisor = newCommitteeData.supervisor;
       student.racSupervisor = newCommitteeData.supervisor;
@@ -796,7 +1251,6 @@ export class VaultDB {
     if (newCommitteeData.allocationDate) student.guideAllocationDate = newCommitteeData.allocationDate;
     if (newCommitteeData.rgcRevisionNote) student.rgcRevisionNote = newCommitteeData.rgcRevisionNote;
 
-    // Clear old members then assign new ones
     delete student.racMember1;
     delete student.racMember2;
     delete student.racMember3;
@@ -819,7 +1273,6 @@ export class VaultDB {
       ];
     }
 
-    // If new document file provided
     if (newCommitteeData.fileBase64) {
       student.racCommitteeOrder = newCommitteeData.fileBase64;
       student.guideAllocationLetter = newCommitteeData.fileBase64;
@@ -835,7 +1288,6 @@ export class VaultDB {
       student.vault.guideLetter = student.vault.racCommitteeOrder;
     }
 
-    // Append modification entry
     const modDesc = `Revised RGC Committee constituted vide order ${newCommitteeData.orderNumber || student.orderNumber || ''}. New Supervisor: ${student.racSupervisor}. Previous committee archived to history.`;
     student.modifications.unshift({
       date: new Date().toISOString().split('T')[0],
@@ -880,7 +1332,6 @@ export class VaultDB {
         student.progressReports.push(existingPr);
       }
 
-      // Save notice document in scholar vault and profile
       if (!student.vault) student.vault = {};
       if (noticeInfo.fileBase64) {
         student.progressReportNotice = noticeInfo.fileBase64;
@@ -893,78 +1344,70 @@ export class VaultDB {
         };
       }
 
-      // Add to modifications
       student.modifications.unshift({
         date: new Date().toISOString().split('T')[0],
         timestamp: new Date().toISOString(),
         type: 'PROGRESS_REPORT_UPDATE',
-        description: `Semester ${targetSem} Progress Report status marked as '${update.status}' via notice ${noticeInfo.orderNumber || ''}.`,
+        description: `Semester ${targetSem} progress status marked '${update.status || 'Submitted'}' via Progress Report Notice ${noticeInfo.orderNumber || ''}.`,
         modifiedBy: modifiedBy || 'Dean Academics'
       });
 
       await this.put('students', student);
-      results.push({ regNo: student.regNo, name: student.name, semester: targetSem, status: update.status });
+      results.push({ regNo: student.regNo, name: student.name, semester: targetSem, status: existingPr.status });
     }
     return results;
   }
 
-  // Unified document ingestion commit for both Smart Document Upload and Bulk Document Upload
-  static async commitDocumentIngestion(studentRegNo, docData, fieldUpdates = {}, session = {}) {
-    const student = await this.get('students', studentRegNo);
-    if (!student) throw new Error(`Scholar with Registration Number ${studentRegNo} not found.`);
+  // Unified Document Ingestion Pipeline for Smart Document Classifier & Auto-Filler
+  static async commitDocumentIngestion(regNo, docData, fieldUpdates = {}, session = {}) {
+    const student = await this.get('students', regNo);
+    if (!student) throw new Error(`Scholar record not found for Reg No: ${regNo}`);
 
     if (!student.vault) student.vault = {};
     if (!Array.isArray(student.modifications)) student.modifications = [];
 
-    const slot = docData.slotKey || docData.selectedSlot || docData.slot || 'customDocument';
-    const fileName = docData.fileName || docData.name || 'Uploaded_Document.pdf';
-    const base64Data = docData.fileBase64 || docData.base64Data || null;
+    const slot = docData.slotKey || 'customDocument';
+    const fileName = docData.fileName || `Document_${Date.now()}.pdf`;
     const uploadTimestamp = new Date().toISOString();
+    const base64Data = docData.fileBase64 || docData.base64Data || null;
 
     const vaultRecord = {
       name: fileName,
       uploadDate: uploadTimestamp,
       fileBase64: base64Data,
-      slot: slot,
-      slotKey: slot
+      slot,
+      slotKey: slot,
+      extractedData: docData.extractedData || {},
+      uploadedBy: session.name || session.username || 'System Admin'
     };
 
     let revisionNote = '';
-
-    // 1. Vault Slot Assignment & Revision Handling
-    student.vault[slot] = vaultRecord;
-
-    if (slot === 'racCommitteeOrder') {
+    if (slot === 'revisedCommitteeOrder') {
+      if (student.racCommitteeOrder || student.racSupervisor || student.orderNumber) {
+        if (!Array.isArray(student.committeeHistory)) student.committeeHistory = [];
+        student.committeeHistory.unshift({
+          orderNumber: student.orderNumber || 'Previous Order',
+          allocationDate: student.guideAllocationDate || student.admissionDate || 'N/A',
+          supervisor: student.racSupervisor || student.supervisor || 'N/A',
+          coSupervisor: student.coSupervisor || '',
+          courseName: student.courseName || student.specialization || 'PhD CSE',
+          members: [student.racMember1, student.racMember2, student.racMember3, student.racMember4, student.racMember5].filter(Boolean),
+          note: student.rgcRevisionNote || 'Previous active RGC committee archived automatically upon uploading Revised RGC Order.',
+          fileName: (student.vault && student.vault.racCommitteeOrder) ? student.vault.racCommitteeOrder.name : 'Previous_Committee_Order.pdf',
+          fileBase64: (student.vault && student.vault.racCommitteeOrder) ? student.vault.racCommitteeOrder.fileBase64 : student.racCommitteeOrder || null,
+          archivedAt: uploadTimestamp
+        });
+        revisionNote = 'Previous committee automatically archived to history.';
+      }
       student.racCommitteeOrder = base64Data;
       student.guideAllocationLetter = base64Data;
       student.vault['racCommitteeOrder'] = vaultRecord;
-      student.vault['guideLetter'] = vaultRecord; // backward compatibility
-    } else if (slot === 'revisedCommitteeOrder') {
-      // Reconstitution / Revised Order: Archive previous active committee order
-      if (!Array.isArray(student.committeeHistory)) student.committeeHistory = [];
-      const prevSnapshot = {
-        orderNumber: student.orderNumber || 'Previous Order',
-        allocationDate: student.guideAllocationDate || student.admissionDate || 'N/A',
-        supervisor: student.racSupervisor || student.supervisor || 'N/A',
-        coSupervisor: student.coSupervisor || '',
-        courseName: student.courseName || student.specialization || 'PhD CSE',
-        members: [student.racMember1, student.racMember2, student.racMember3, student.racMember4, student.racMember5].filter(Boolean),
-        note: student.rgcRevisionNote || (docData.extractedData && docData.extractedData.rgcRevisionNote) || 'Archived prior to revised committee order ingest.',
-        fileName: (student.vault && student.vault.racCommitteeOrder) ? student.vault.racCommitteeOrder.name : 'Previous_Committee_Order.pdf',
-        fileBase64: (student.vault && student.vault.racCommitteeOrder) ? student.vault.racCommitteeOrder.fileBase64 : student.racCommitteeOrder || null,
-        archivedAt: uploadTimestamp
-      };
-      student.committeeHistory.unshift(prevSnapshot);
       student.vault['revisedCommitteeOrder'] = vaultRecord;
-      student.vault['racCommitteeOrder'] = vaultRecord;
       student.vault['guideLetter'] = vaultRecord;
+    } else if (slot === 'racCommitteeOrder') {
+      student.guideAllocationLetter = base64Data;
       student.racCommitteeOrder = base64Data;
-      student.guideAllocationLetter = base64Data;
-      revisionNote = `Previous committee order ${prevSnapshot.orderNumber} archived to history.`;
-    } else if (slot === 'guideLetter') {
-      student.guideAllocationLetter = base64Data;
       student.vault['guideLetter'] = vaultRecord;
-      student.racCommitteeOrder = base64Data;
       student.vault['racCommitteeOrder'] = vaultRecord;
     } else if (slot === 'synopsisNotice') {
       student.synopsisNotice = base64Data;
@@ -975,29 +1418,26 @@ export class VaultDB {
     } else if (slot === 'synopsisApproval') {
       student.synopsisApproval = base64Data;
       student.vault['synopsisApproval'] = vaultRecord;
-    } else if (slot === 'progressReport' || slot === 'progressReportNotice') {
+    } else if (slot === 'progressReportNotice') {
       student.progressReportNotice = base64Data;
       student.vault['progressReportNotice'] = vaultRecord;
+
+      const targetSem = String((docData.extractedData && docData.extractedData.semester) || fieldUpdates.semester || '1');
       if (!Array.isArray(student.progressReports)) student.progressReports = [];
-      const targetSem = String(fieldUpdates.semester || (docData.extractedData && docData.extractedData.semester) || '1');
       let existingPr = student.progressReports.find(pr => String(pr.semester) === targetSem);
+      const docRemarks = (docData.extractedData && docData.extractedData.remarks) || `Notified via ${fileName}`;
       if (existingPr) {
-        existingPr.file = base64Data;
         existingPr.status = 'Submitted';
-        if (fieldUpdates.submissionDate || (docData.extractedData && docData.extractedData.progressDate)) {
-          existingPr.submissionDate = fieldUpdates.submissionDate || docData.extractedData.progressDate;
-        }
-        if (fieldUpdates.remarks || (docData.extractedData && docData.extractedData.progressRemarks)) {
-          existingPr.remarks = fieldUpdates.remarks || docData.extractedData.progressRemarks;
-        }
+        existingPr.submissionDate = uploadTimestamp.split('T')[0];
+        existingPr.remarks = docRemarks;
+        if (base64Data) existingPr.file = base64Data;
       } else {
-        const nextId = student.progressReports.length + 1;
         student.progressReports.push({
-          id: nextId,
+          id: student.progressReports.length + 1,
           semester: targetSem,
           status: 'Submitted',
-          submissionDate: (docData.extractedData && docData.extractedData.progressDate) || new Date().toISOString().split('T')[0],
-          remarks: (docData.extractedData && docData.extractedData.progressRemarks) || `Semester ${targetSem} progress report uploaded (${fileName})`,
+          submissionDate: uploadTimestamp.split('T')[0],
+          remarks: docRemarks,
           file: base64Data
         });
       }
@@ -1013,12 +1453,12 @@ export class VaultDB {
     } else if (slot === 'finalThesisNotice') {
       student.finalThesisNotice = base64Data;
       student.vault['finalThesisNotice'] = vaultRecord;
-    } else if (slot === 'finalThesisSubmission') {
+    } else if (slot === 'thesisSubmission') {
       student.thesisSubmission = base64Data;
-      student.vault['finalThesisSubmission'] = vaultRecord;
-    } else if (slot === 'finalThesisApproval') {
+      student.vault['thesisSubmission'] = vaultRecord;
+    } else if (slot === 'thesisApproval') {
       student.thesisApproval = base64Data;
-      student.vault['finalThesisApproval'] = vaultRecord;
+      student.vault['thesisApproval'] = vaultRecord;
     } else if (slot === 'noDues') {
       student.noDuesCleared = true;
       student.noDuesFile = base64Data;
@@ -1052,7 +1492,6 @@ export class VaultDB {
       student.vault[slot] = vaultRecord;
     }
 
-    // Auto-record coursework marks if present in academic document
     if (slot !== 'marksRecord' && (fieldUpdates.marksSGPA || (docData.extractedData && (docData.extractedData.marksSGPA || docData.extractedData.marksCGPA)))) {
       if (!Array.isArray(student.phdMarks)) student.phdMarks = [];
       student.phdMarks.push({
@@ -1066,7 +1505,6 @@ export class VaultDB {
       });
     }
 
-    // 2. Apply all selected field updates across student profile sections (never overwrite identity regNo/name)
     let appliedCount = 0;
     const PROTECTED_IDENTITY_KEYS = new Set(['regNo', 'name', 'scholarName', 'type']);
     for (const [key, val] of Object.entries(fieldUpdates)) {
@@ -1075,7 +1513,6 @@ export class VaultDB {
         student[key] = val;
         appliedCount++;
 
-        // Sync related fields
         if (key === 'racSupervisor' && !student.supervisor) {
           student.supervisor = val;
         }
@@ -1091,12 +1528,10 @@ export class VaultDB {
       }
     }
 
-    // Clean up phantom external expert if not extracted
     if (!fieldUpdates.racExternal && student.racExternal && (student.racExternal === 'Dr. Ravi Kant' || student.racExternal === 'Dr. Bharti Thakur')) {
       delete student.racExternal;
     }
 
-    // 3. Permanent Audit Trail
     const userName = session.name || session.username || 'System Admin';
     const modType = slot === 'revisedCommitteeOrder' ? 'RGC_REVISED' : 'DOCUMENT_INGESTED';
     const modDesc = `Archived '${fileName}' into slot '${slot}'. Applied ${appliedCount} profile field updates. ${revisionNote}`.trim();
@@ -1108,7 +1543,6 @@ export class VaultDB {
       modifiedBy: userName
     });
 
-    // 4. Persist to DB
     await this.put('students', student);
     await this.addLog(
       session.username || 'admin',

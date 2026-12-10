@@ -525,6 +525,36 @@ select.form-control {
   pointer-events: none;
   font-size: 0.875rem;
 }
+.input-wrapper .form-control.has-toggle {
+  padding-right: 2.65rem;
+}
+.password-toggle-btn {
+  position: absolute;
+  right: 0.45rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: var(--transition-fast);
+  padding: 0;
+  z-index: 2;
+}
+.password-toggle-btn:hover {
+  color: var(--primary);
+  background-color: var(--primary-alpha-10, rgba(30, 58, 138, 0.08));
+}
+.password-toggle-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
 
 /* =========================================================
    LOGIN PAGE — Jampack minimal card on gray bg
