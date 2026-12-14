@@ -19,6 +19,7 @@ function loadScript(url) {
   });
 }
 import { Auth } from './auth.js?v=45';
+import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView } from './user-management.js?v=1';
 import { ExcelEngine, SCHEMAS } from './excel.js?v=21';
 import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=42';
 
@@ -2063,15 +2064,20 @@ export class UI {
           
           <form id="login-form">
             <div class="form-group">
-              <label for="email" class="form-label">Email Address</label>
+              <label for="email" class="form-label">Username / Employee ID / Registration Number</label>
               <div class="input-wrapper">
-                <i class="fas fa-envelope input-icon"></i>
-                <input type="email" id="email" class="form-control" placeholder="name@ysaicds.in" required autocomplete="username">
+                <i class="fas fa-id-badge input-icon"></i>
+                <input type="text" id="email" class="form-control" placeholder="e.g. SU5147, SU6201, 24BCA001, or email" required autocomplete="username">
               </div>
             </div>
             
             <div class="form-group" style="margin-bottom: 1.5rem;">
-              <label for="password" class="form-label">Password</label>
+              <div class="flex justify-between align-center" style="margin-bottom: 0.4rem;">
+                <label for="password" class="form-label" style="margin-bottom: 0;">Password</label>
+                <button type="button" id="forgot-password-btn" style="background: none; border: none; color: var(--primary); font-size: 0.82rem; font-weight: 600; cursor: pointer; padding: 0;">
+                  Forgot Password?
+                </button>
+              </div>
               <div class="input-wrapper">
                 <i class="fas fa-lock input-icon"></i>
                 <input type="password" id="password" class="form-control has-toggle" placeholder="••••••••" required autocomplete="current-password">
@@ -2092,12 +2098,24 @@ export class UI {
           </div>
         </div>
       </div>
+
+      <div id="app-modal" class="modal-overlay">
+        <div class="modal-content animate-slide-in">
+          <div class="modal-header">
+            <h5 class="modal-title" id="modal-title-text">Modal Title</h5>
+            <button class="close-btn" id="modal-close-icon">&times;</button>
+          </div>
+          <div class="modal-body" id="modal-body-content"></div>
+        </div>
+      </div>
     `;
   }
 
   // Render Shell Structure HTML
   static renderShell(session, currentView) {
     const isSuperAdmin = session.role === 'super_admin';
+    const canManageUsers = isSuperAdmin || session.role === 'dept_admin';
+    const isStudent = session.role === 'student';
 
     // Get initials for profile avatar
     const initials = session.name ? session.name.split(' ').map(n => n[0]).join('').toUpperCase() : 'U';
@@ -2116,48 +2134,57 @@ export class UI {
           </div>
           
           <nav class="sidebar-menu">
-            <div class="menu-category">Core</div>
-            <div class="menu-item ${currentView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
-              <i class="fas fa-chart-line"></i> Dashboard
-            </div>
-            <div class="menu-item ${currentView === 'ug_students' ? 'active' : ''}" data-view="ug_students">
-              <i class="fas fa-graduation-cap"></i> UG Students
-            </div>
-            <div class="menu-item ${currentView === 'pg_students' ? 'active' : ''}" data-view="pg_students">
-              <i class="fas fa-user-graduate"></i> PG Students
-            </div>
-            <div class="menu-item ${currentView === 'phd_students' || currentView.startsWith('phd_profile_') ? 'active' : ''}" data-view="phd_students">
-              <i class="fas fa-university"></i> PhD Scholars
-            </div>
-
-            <div class="menu-category">Directory</div>
-            <div class="menu-item ${currentView === 'faculty' ? 'active' : ''}" data-view="faculty">
-              <i class="fas fa-user-tie"></i> Faculty Members
-            </div>
-            <div class="menu-item ${currentView === 'staff' ? 'active' : ''}" data-view="staff">
-              <i class="fas fa-users-cog"></i> Staff Directory
-            </div>
-
-            <div class="menu-category">Documents</div>
-            <div class="menu-item ${currentView === 'documents' ? 'active' : ''}" data-view="documents">
-              <i class="fas fa-folder-open"></i> Repository
-            </div>
-            <div class="menu-item ${currentView === 'templates' ? 'active' : ''}" data-view="templates">
-              <i class="fas fa-file-contract"></i> Doc Templates
-            </div>
-
-            ${isSuperAdmin ? `
-              <div class="menu-category">Administration</div>
-              <div class="menu-item ${currentView === 'admin_users' ? 'active' : ''}" data-view="admin_users">
-                <i class="fas fa-users-crown"></i> System Users
+            ${isStudent ? `
+              <div class="menu-category">Student Portal</div>
+              <div class="menu-item ${currentView === 'student_portal' ? 'active' : ''}" data-view="student_portal">
+                <i class="fas fa-user-graduate"></i> My Vault Profile
               </div>
-              <div class="menu-item ${currentView === 'admin_logs' ? 'active' : ''}" data-view="admin_logs">
-                <i class="fas fa-history"></i> Audit Logs
+            ` : `
+              <div class="menu-category">Core</div>
+              <div class="menu-item ${currentView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
+                <i class="fas fa-chart-line"></i> Dashboard
               </div>
-              <div class="menu-item ${currentView === 'admin_backups' ? 'active' : ''}" data-view="admin_backups">
-                <i class="fas fa-download"></i> Backup & Restore
+              <div class="menu-item ${currentView === 'ug_students' ? 'active' : ''}" data-view="ug_students">
+                <i class="fas fa-graduation-cap"></i> UG Students
               </div>
-            ` : ''}
+              <div class="menu-item ${currentView === 'pg_students' ? 'active' : ''}" data-view="pg_students">
+                <i class="fas fa-user-graduate"></i> PG Students
+              </div>
+              <div class="menu-item ${currentView === 'phd_students' || currentView.startsWith('phd_profile_') ? 'active' : ''}" data-view="phd_students">
+                <i class="fas fa-university"></i> PhD Scholars
+              </div>
+
+              <div class="menu-category">Directory</div>
+              <div class="menu-item ${currentView === 'faculty' ? 'active' : ''}" data-view="faculty">
+                <i class="fas fa-user-tie"></i> Faculty Members
+              </div>
+              <div class="menu-item ${currentView === 'staff' ? 'active' : ''}" data-view="staff">
+                <i class="fas fa-users-cog"></i> Staff Directory
+              </div>
+
+              <div class="menu-category">Documents</div>
+              <div class="menu-item ${currentView === 'documents' ? 'active' : ''}" data-view="documents">
+                <i class="fas fa-folder-open"></i> Repository
+              </div>
+              <div class="menu-item ${currentView === 'templates' ? 'active' : ''}" data-view="templates">
+                <i class="fas fa-file-contract"></i> Doc Templates
+              </div>
+
+              ${canManageUsers ? `
+                <div class="menu-category">Administration</div>
+                <div class="menu-item ${currentView === 'admin_users' ? 'active' : ''}" data-view="admin_users">
+                  <i class="fas fa-users-crown"></i> ${isSuperAdmin ? 'System Users' : 'User Accounts'}
+                </div>
+                ${isSuperAdmin ? `
+                  <div class="menu-item ${currentView === 'admin_logs' ? 'active' : ''}" data-view="admin_logs">
+                    <i class="fas fa-history"></i> Audit Logs
+                  </div>
+                  <div class="menu-item ${currentView === 'admin_backups' ? 'active' : ''}" data-view="admin_backups">
+                    <i class="fas fa-download"></i> Backup & Restore
+                  </div>
+                ` : ''}
+              ` : ''}
+            `}
           </nav>
           
           <div class="sidebar-footer">
@@ -2173,9 +2200,15 @@ export class UI {
                 <div class="user-role" style="font-weight: 700; margin-bottom: 0.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25rem;">
                   Session Details
                 </div>
-                <div style="font-size: 0.8rem; margin-bottom: 0.75rem; color: var(--text-muted); word-break: break-all;">
-                  Email: ${session.username}
+                <div style="font-size: 0.78rem; margin-bottom: 0.25rem; color: var(--text-muted); word-break: break-all;">
+                  Login ID: <strong style="font-family: monospace;">${session.username}</strong>
                 </div>
+                <div style="font-size: 0.78rem; margin-bottom: 0.75rem; color: var(--text-muted); word-break: break-all;">
+                  Email: ${session.email || session.username}
+                </div>
+                <button id="change-password-btn" class="btn btn-secondary btn-sm w-100" style="margin-bottom: 0.45rem;">
+                  <i class="fas fa-key"></i> Change Password
+                </button>
                 <button id="logout-btn" class="btn btn-danger btn-sm w-100">
                   <i class="fas fa-sign-out-alt"></i> Sign Out
                 </button>
@@ -2196,10 +2229,12 @@ export class UI {
             </div>
             
             <div class="header-right">
-              <div class="search-box">
-                <i class="fas fa-search"></i>
-                <input type="text" id="global-search-input" placeholder="Global search...">
-              </div>
+              ${!isStudent ? `
+                <div class="search-box">
+                  <i class="fas fa-search"></i>
+                  <input type="text" id="global-search-input" placeholder="Global search...">
+                </div>
+              ` : ''}
               
               <button id="theme-toggle-app" title="Toggle theme (${isDark ? 'Switch to Light' : 'Switch to Dark'})">
                 <i class="fas fa-${isDark ? 'sun' : 'moon'}"></i>
@@ -3516,7 +3551,14 @@ export class UI {
         */
       }
 
+      case 'student_portal': {
+        return await renderStudentPortalView(session);
+      }
+
       case 'global_search': {
+        if (session.role === 'student') {
+          return await renderStudentPortalView(session);
+        }
         const query = (appController.searchQuery || '').toLowerCase().trim();
         const students = await VaultDB.getAll('students');
         const faculty = await VaultDB.getAll('faculty');
@@ -3756,64 +3798,7 @@ export class UI {
       }
 
       case 'admin_users': {
-        const users = await VaultDB.getAll('users');
-
-        return `
-          <div class="panel animate-fade-in">
-            <div class="panel-header">
-              <div>
-                <h3 class="panel-title"><i class="fas fa-users-cog"></i> System Users Management</h3>
-                <p class="text-muted" style="font-size: 0.85rem; margin-top: 0.25rem;">Create, edit, toggle account status, and manage role-based permissions.</p>
-              </div>
-              <button id="add-system-user-btn" class="btn btn-primary">
-                <i class="fas fa-plus"></i> Add System User
-              </button>
-            </div>
-
-            <div class="table-container" style="margin-top: 1.5rem;">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Username / Email</th>
-                    <th>Full Name</th>
-                    <th>Security Role</th>
-                    <th>Status</th>
-                    <th class="text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${users.map(u => `
-                    <tr>
-                      <td class="font-semibold">${u.username}</td>
-                      <td>${u.name}</td>
-                      <td>
-                        <span class="badge badge-info">${u.role.toUpperCase()}</span>
-                      </td>
-                      <td>
-                        <span class="badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}">${u.status ? u.status.toUpperCase() : 'INACTIVE'}</span>
-                      </td>
-                      <td class="text-right">
-                        <div class="flex gap-1 justify-end">
-                          <button class="btn btn-secondary btn-sm toggle-user-status-btn" data-id="${u.username}" title="Toggle Account Status">
-                            <i class="fas ${u.status === 'active' ? 'fa-user-slash' : 'fa-user-check'}"></i>
-                          </button>
-                          <button class="btn btn-secondary btn-sm edit-system-user-btn" data-id="${u.username}" title="Change Role">
-                            <i class="fas fa-user-edit"></i>
-                          </button>
-                          ${String(u.username || '').toLowerCase() !== 'saurabhsharma7707@gmail.com' ? `
-                            <button class="btn btn-danger btn-sm delete-system-user-btn" data-id="${u.username}" title="Delete User">
-                              <i class="fas fa-trash-alt"></i>
-                            </button>
-                          ` : ''}
-                        </div>
-                      </td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        `;
+        return await renderUserManagementView(session);
       }
 
       case 'admin_logs': {
@@ -10252,216 +10237,8 @@ export class UI {
     }
 
     if (viewName === 'admin_users') {
-      // Add System User
-      const addUserBtn = document.getElementById('add-system-user-btn');
-      if (addUserBtn) {
-        addUserBtn.onclick = () => {
-          const bodyHtml = `
-            <form id="create-user-form">
-              <div class="form-group">
-                <label class="form-label">Username / Email</label>
-                <input type="email" id="user-username" class="form-control" placeholder="user@ysaicds.in" style="padding-left: 1rem;" required>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Full Name</label>
-                <input type="text" id="user-name" class="form-control" placeholder="John Doe" style="padding-left: 1rem;" required>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Security Role</label>
-                <select id="user-role" class="form-control" style="padding-left: 1rem;">
-                  <option value="super_admin">Super Admin</option>
-                  <option value="dept_admin">Department Admin</option>
-                  <option value="faculty">Faculty User</option>
-                  <option value="staff">Staff User</option>
-                  <option value="read_only">Read Only User</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Password</label>
-                <input type="password" id="user-password" class="form-control" placeholder="Minimum 6 characters" style="padding-left: 1rem;" required>
-              </div>
-              <div class="flex justify-end gap-2" style="margin-top: 1.5rem;">
-                <button type="button" class="btn btn-secondary" id="cancel-create-user">Cancel</button>
-                <button type="submit" class="btn btn-primary">Create User</button>
-              </div>
-            </form>
-          `;
-          openModal('Create New System User', bodyHtml);
-          document.getElementById('cancel-create-user').onclick = closeModal;
-
-          document.getElementById('create-user-form').onsubmit = async (e) => {
-            e.preventDefault();
-            const username = document.getElementById('user-username').value.trim();
-            const name = document.getElementById('user-name').value.trim();
-            const role = document.getElementById('user-role').value;
-            const password = document.getElementById('user-password').value;
-
-            if (password.length < 6) {
-              appController.showToast('Password must be at least 6 characters.', 'danger');
-              return;
-            }
-
-            try {
-              const existing = await VaultDB.get('users', username);
-              if (existing) {
-                appController.showToast('Username already exists.', 'danger');
-                return;
-              }
-
-              const passwordHash = await hashPassword(password);
-              const newUser = { username, name, role, passwordHash, status: 'active' };
-              await VaultDB.put('users', newUser);
-              await VaultDB.addLog(
-                session.username,
-                session.name,
-                'CREATE_USER',
-                `Created new system user account: ${name} (${username}) with role ${role.toUpperCase()}`
-              );
-              appController.showToast('System user created successfully.', 'success');
-              closeModal();
-              appController.navigateTo('admin_users');
-            } catch (err) {
-              appController.showToast(err.message, 'danger');
-            }
-          };
-        };
-      }
-
-      // Toggle user status
-      document.querySelectorAll('.toggle-user-status-btn').forEach(btn => {
-        btn.onclick = async () => {
-          const username = btn.getAttribute('data-id');
-          if (username === session.username) {
-            appController.showToast('You cannot deactivate your own active account.', 'danger');
-            return;
-          }
-
-          try {
-            const u = await VaultDB.get('users', username);
-            if (u) {
-              u.status = u.status === 'active' ? 'inactive' : 'active';
-              await VaultDB.put('users', u);
-              await VaultDB.addLog(
-                session.username,
-                session.name,
-                'TOGGLE_USER_STATUS',
-                `Toggled status of user ${u.name} (${username}) to ${u.status.toUpperCase()}`
-              );
-              appController.showToast(`User status set to ${u.status.toUpperCase()}.`, 'success');
-              appController.navigateTo('admin_users');
-            }
-          } catch (err) {
-            appController.showToast(err.message, 'danger');
-          }
-        };
-      });
-
-      // Edit System User role modal trigger
-      document.querySelectorAll('.edit-system-user-btn').forEach(btn => {
-        btn.onclick = async () => {
-          const username = btn.getAttribute('data-id');
-          try {
-            const u = await VaultDB.get('users', username);
-            if (u) {
-              const bodyHtml = `
-                <form id="edit-user-form">
-                  <div class="form-group">
-                    <label class="form-label">Username (Read-only)</label>
-                    <input type="text" class="form-control" value="${u.username}" disabled style="padding-left: 1rem;">
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">Full Name</label>
-                    <input type="text" id="edit-user-name" class="form-control" value="${u.name}" style="padding-left: 1rem;" required>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">Security Role</label>
-                    <select id="edit-user-role" class="form-control" style="padding-left: 1rem;">
-                      <option value="super_admin" ${u.role === 'super_admin' ? 'selected' : ''}>Super Admin</option>
-                      <option value="dept_admin" ${u.role === 'dept_admin' ? 'selected' : ''}>Department Admin</option>
-                      <option value="faculty" ${u.role === 'faculty' ? 'selected' : ''}>Faculty User</option>
-                      <option value="staff" ${u.role === 'staff' ? 'selected' : ''}>Staff User</option>
-                      <option value="read_only" ${u.role === 'read_only' ? 'selected' : ''}>Read Only User</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">Reset Password (Leave blank to keep current)</label>
-                    <input type="password" id="edit-user-password" class="form-control" placeholder="New Password" style="padding-left: 1rem;">
-                  </div>
-                  <div class="flex justify-end gap-2" style="margin-top: 1.5rem;">
-                    <button type="button" class="btn btn-secondary" id="cancel-edit-user">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save Changes</button>
-                  </div>
-                </form>
-              `;
-              openModal('Modify System User Account', bodyHtml);
-              document.getElementById('cancel-edit-user').onclick = closeModal;
-
-              document.getElementById('edit-user-form').onsubmit = async (e) => {
-                e.preventDefault();
-                const name = document.getElementById('edit-user-name').value.trim();
-                const role = document.getElementById('edit-user-role').value;
-                const password = document.getElementById('edit-user-password').value;
-
-                try {
-                  u.name = name;
-                  u.role = role;
-                  if (password) {
-                    if (password.length < 6) {
-                      appController.showToast('Password must be at least 6 characters.', 'danger');
-                      return;
-                    }
-                    u.passwordHash = await hashPassword(password);
-                  }
-
-                  await VaultDB.put('users', u);
-                  await VaultDB.addLog(
-                    session.username,
-                    session.name,
-                    'EDIT_USER',
-                    `Modified system user account details: ${u.name} (${u.username}), role set to ${u.role.toUpperCase()}`
-                  );
-                  appController.showToast('User account saved.', 'success');
-                  closeModal();
-                  appController.navigateTo('admin_users');
-                } catch (err) {
-                  appController.showToast(err.message, 'danger');
-                }
-              };
-            }
-          } catch (err) {
-            appController.showToast(err.message, 'danger');
-          }
-        };
-      });
-
-      // Delete User
-      document.querySelectorAll('.delete-system-user-btn').forEach(btn => {
-        btn.onclick = async () => {
-          const username = btn.getAttribute('data-id');
-          if (username === session.username) {
-            appController.showToast('You cannot delete your own active account.', 'danger');
-            return;
-          }
-          if (!confirm(`Are you sure you want to permanently delete user account: ${username}?`)) return;
-
-          try {
-            const u = await VaultDB.get('users', username);
-            if (u) {
-              await VaultDB.delete('users', username);
-
-              await VaultDB.addLog(
-                session.username,
-                session.name,
-                'DELETE_USER',
-                `Deactivated user account: ${u.name} (${username})`
-              );
-              appController.showToast('User account deactivated.', 'success');
-              appController.navigateTo('admin_users');
-            }
-          } catch (err) {
-            appController.showToast(err.message, 'danger');
-          }
-        };
+      bindUserManagementEvents(appController, UI).catch(err => {
+        appController.showToast(err?.message || 'Unable to initialize user management controls.', 'danger');
       });
     }
 

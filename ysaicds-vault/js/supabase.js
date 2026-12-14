@@ -10,7 +10,7 @@ function buildClientFromGlobal() {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: false
+        detectSessionInUrl: true
       }
     });
   }
@@ -34,7 +34,7 @@ export async function ensureSupabaseClient() {
         auth: {
           persistSession: true,
           autoRefreshToken: true,
-          detectSessionInUrl: false
+          detectSessionInUrl: true
         }
       });
       return _supabaseClient;
@@ -44,6 +44,37 @@ export async function ensureSupabaseClient() {
   }
 
   throw new Error('Authentication service could not be initialized. Please check your internet connection and reload.');
+}
+
+export async function callEdgeFunction(functionName, payload = {}, accessToken = null) {
+  let token = accessToken;
+  if (!token) {
+    try {
+      const client = await ensureSupabaseClient();
+      const { data } = await client.auth.getSession();
+      token = data?.session?.access_token || null;
+    } catch (_) {}
+  }
+
+  const headers = {
+    'Content-Type': 'application/json',
+    apikey: SUPABASE_PUBLISHABLE_KEY
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/${functionName}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload || {})
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || data?.message || `Server request failed (${res.status})`);
+  }
+  return data;
 }
 
 export function setSupabaseClientForTesting(client) {

@@ -1,9 +1,9 @@
 // YSAICDS Vault - Authentication & RBAC Engine (Supabase Auth + public.profiles)
 import { VaultDB } from './db.js?v=46';
-import { ensureSupabaseClient } from './supabase.js?v=1';
+import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=1';
 
 const LEGACY_SESSION_KEY = 'ysaicds_session';
-const VALID_ROLES = new Set(['super_admin', 'dept_admin', 'faculty', 'staff', 'read_only']);
+const VALID_ROLES = new Set(['super_admin', 'dept_admin', 'faculty', 'staff', 'read_only', 'student']);
 const TIMEOUT_MINUTES = 15;
 
 let sessionTimeoutToken = null;
@@ -23,17 +23,28 @@ function clearLegacyLocalAuthStorage() {
 export class Auth {
   static _currentSession = null;
   static _authListenerBound = false;
+  static _pendingPasswordSetup = false;
 
   static _buildSession(authUser, profile) {
     const email = profile.email || authUser.email || '';
+    const loginUsername = profile.username && String(profile.username).trim()
+      ? String(profile.username).trim()
+      : email;
     const displayName = profile.full_name && String(profile.full_name).trim()
       ? String(profile.full_name).trim()
-      : (email || 'User');
+      : (loginUsername || email || 'User');
 
     return {
       id: authUser.id,
       email,
-      username: email,
+      username: loginUsername,
+      employeeId: profile.employee_id || '',
+      linkedFacultyId: profile.linked_faculty_id || '',
+      linkedStaffId: profile.linked_staff_id || '',
+      linkedStudentRegNo: profile.linked_student_reg_no || '',
+      department: profile.department || '',
+      designation: profile.designation || '',
+      mobile: profile.mobile || '',
       name: displayName,
       role: profile.role,
       status: profile.status,
@@ -41,14 +52,42 @@ export class Auth {
     };
   }
 
+  static hasPendingPasswordSetup() {
+    return this._pendingPasswordSetup;
+  }
+
+  static clearPendingPasswordSetup() {
+    this._pendingPasswordSetup = false;
+  }
+
+  static _detectPasswordSetupFromUrl() {
+    if (typeof window === 'undefined') return false;
+    try {
+      const hash = String(window.location.hash || '').toLowerCase();
+      const search = String(window.location.search || '').toLowerCase();
+      return (
+        hash.includes('type=recovery') ||
+        hash.includes('type=invite') ||
+        search.includes('type=recovery') ||
+        search.includes('type=invite')
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   static _bindAuthStateListener(supabase) {
     if (this._authListenerBound || !supabase?.auth?.onAuthStateChange) return;
     this._authListenerBound = true;
 
     supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        this._pendingPasswordSetup = true;
+      }
       if (event === 'SIGNED_OUT') {
         const wasLoggedIn = this._currentSession !== null;
         this._currentSession = null;
+        this._pendingPasswordSetup = false;
         clearLegacyLocalAuthStorage();
         this.clearActivityTimer();
         if (wasLoggedIn && typeof window !== 'undefined' && window.app && typeof window.app.render === 'function') {
@@ -61,7 +100,7 @@ export class Auth {
   static async _fetchAndValidateProfile(supabase, authUser) {
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
-      .select('id, email, full_name, role, status')
+      .select('id, email, full_name, role, status, username, employee_id, linked_faculty_id, linked_staff_id, linked_student_reg_no, department, designation, mobile')
       .eq('id', authUser.id)
       .maybeSingle();
 
@@ -103,6 +142,10 @@ export class Auth {
     this._bindAuthStateListener(supabase);
 
     try {
+      if (this._detectPasswordSetupFromUrl()) {
+        this._pendingPasswordSetup = true;
+      }
+
       const { data: { session: sbSession }, error: sessErr } = await supabase.auth.getSession();
       if (sessErr || !sbSession) {
         this._currentSession = null;
@@ -118,6 +161,11 @@ export class Auth {
 
       const profile = await this._fetchAndValidateProfile(supabase, user);
       this._currentSession = this._buildSession(user, profile);
+
+      if (this._pendingPasswordSetup && typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+
       return this._currentSession;
     } catch (err) {
       console.warn('Supabase session restore skipped:', err?.message || err);
@@ -126,36 +174,40 @@ export class Auth {
     }
   }
 
-  // Login user via Supabase Auth & verify public.profiles
-  static async login(email, password) {
+  // Login user via Username / Employee ID / Registration Number / Email through Supabase Edge Function
+  static async login(identifier, password) {
     clearLegacyLocalAuthStorage();
 
-    const cleanEmail = String(email || '').trim();
-    if (!cleanEmail || !password) {
-      throw new Error('Please enter both email address and password.');
+    const cleanIdentifier = String(identifier || '').trim();
+    if (!cleanIdentifier || !password) {
+      throw new Error('Please enter both Username / ID and password.');
     }
 
     const supabase = await ensureSupabaseClient();
     this._bindAuthStateListener(supabase);
 
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: cleanEmail,
+    const authResult = await callEdgeFunction('auth-username-login', {
+      action: 'login',
+      identifier: cleanIdentifier,
       password
     });
 
-    if (error || !data?.user) {
-      const msg = String(error?.message || '').toLowerCase();
-      if (msg.includes('invalid login credentials') || msg.includes('invalid credentials')) {
-        throw new Error('Invalid email or password.');
-      }
-      if (msg.includes('email not confirmed')) {
-        throw new Error('Email address is not confirmed. Please confirm your account before signing in.');
-      }
-      throw new Error(error?.message || 'Authentication failed. Please try again.');
+    if (!authResult?.session?.access_token || !authResult?.session?.refresh_token) {
+      throw new Error('Authentication failed. Invalid server session response.');
     }
 
-    const profile = await this._fetchAndValidateProfile(supabase, data.user);
-    const session = this._buildSession(data.user, profile);
+    const { data: sessionData, error: setSessionErr } = await supabase.auth.setSession({
+      access_token: authResult.session.access_token,
+      refresh_token: authResult.session.refresh_token
+    });
+
+    const authUser = sessionData?.user || authResult.user;
+    if (setSessionErr || !authUser) {
+      throw new Error(setSessionErr?.message || 'Unable to establish authenticated session.');
+    }
+
+    const profile = await this._fetchAndValidateProfile(supabase, authUser);
+    const session = this._buildSession(authUser, profile);
 
     this._currentSession = session;
     this.resetActivityTimer();
@@ -165,13 +217,61 @@ export class Auth {
         session.username,
         session.name,
         'USER_LOGIN',
-        `User successfully logged in via Supabase Auth with role: ${session.role}`
+        `User logged in (${session.username}) with role: ${session.role}`
       );
     } catch (logErr) {
       console.warn('Unable to write login audit log:', logErr);
     }
 
     return session;
+  }
+
+  // Request password reset / setup instructions via official email using username, ID, or email
+  static async requestPasswordReset(identifier) {
+    const cleanIdentifier = String(identifier || '').trim();
+    if (!cleanIdentifier) {
+      throw new Error('Please enter your Username, Employee ID, Registration Number, or Email.');
+    }
+
+    const redirectTo = typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}`
+      : undefined;
+
+    return await callEdgeFunction('auth-username-login', {
+      action: 'request_password_reset',
+      identifier: cleanIdentifier,
+      redirectTo
+    });
+  }
+
+  // Update password for currently signed-in / recovery-link user
+  static async updateMyPassword(newPassword) {
+    const pwd = String(newPassword || '');
+    if (pwd.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+
+    const supabase = await ensureSupabaseClient();
+    const { data, error } = await supabase.auth.updateUser({ password: pwd });
+    if (error) {
+      throw new Error(error.message || 'Unable to update password.');
+    }
+
+    this._pendingPasswordSetup = false;
+
+    const session = this.getCurrentSession();
+    if (session) {
+      try {
+        await VaultDB.addLog(
+          session.username,
+          session.name,
+          'PASSWORD_CHANGED',
+          'User updated their account password.'
+        );
+      } catch (_) {}
+    }
+
+    return data;
   }
 
   // Logout current user
@@ -255,10 +355,25 @@ export class Auth {
 
     const role = session.role;
 
-    // Super Admin has permissions for EVERYTHING
-    if (role === 'super_admin') return true;
+    // Super Admin has permissions for EVERYTHING (except student-only portal flag shouldn't force redirect)
+    if (role === 'super_admin') {
+      return action !== 'is_student_only';
+    }
 
-    // RBAC rules mapping
+    if (role === 'student') {
+      switch (action) {
+        case 'is_student_only':
+        case 'view_own_student_portal':
+        case 'view_notices':
+        case 'download_documents':
+        case 'change_own_password':
+          return true;
+        default:
+          return false;
+      }
+    }
+
+    // RBAC rules mapping for department roles
     switch (action) {
       case 'view_dashboard':
       case 'view_students':
@@ -267,17 +382,21 @@ export class Auth {
       case 'view_notices':
       case 'view_documents':
       case 'download_documents':
-        return true; // All roles can read
+      case 'change_own_password':
+        return true;
 
       case 'manage_system_users':
       case 'view_system_logs':
       case 'manage_backups':
-        return role === 'super_admin'; // Super admin only
+        return false; // Super Admin only
+
+      case 'manage_department_users':
+        return role === 'dept_admin';
 
       case 'edit_students':
       case 'edit_faculty':
       case 'edit_staff':
-        return role === 'dept_admin'; // Department admin only
+        return role === 'dept_admin';
 
       case 'issue_noc':
         return role === 'dept_admin';

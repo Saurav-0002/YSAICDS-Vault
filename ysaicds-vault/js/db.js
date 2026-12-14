@@ -1,5 +1,5 @@
 // YSAICDS Vault - Supabase PostgreSQL & Cloud Storage Database Layer
-import { ensureSupabaseClient } from './supabase.js?v=1';
+import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=1';
 import { VaultStorage, STORAGE_BUCKET } from './storage.js?v=1';
 
 const SUPER_ADMIN_EMAIL = 'saurabhsharma7707@gmail.com';
@@ -370,16 +370,31 @@ function fromSupabaseTemplateRow(row) {
   };
 }
 
+const PROFILE_SELECT_COLS = 'id, email, full_name, role, status, username, employee_id, linked_faculty_id, linked_staff_id, linked_student_reg_no, department, designation, mobile, qualification, faculty_type, specialization, invited_at, last_password_reset_at, created_at, updated_at';
+
 function fromSupabaseProfileRow(row) {
   if (!row) return undefined;
   return {
     id: row.id,
-    username: row.email,
+    username: row.username || row.email,
     email: row.email,
-    name: row.full_name || row.email,
+    name: row.full_name || row.username || row.email,
     role: row.role,
     status: row.status || 'active',
-    createdAt: row.created_at
+    employeeId: row.employee_id || '',
+    linkedFacultyId: row.linked_faculty_id || '',
+    linkedStaffId: row.linked_staff_id || '',
+    linkedStudentRegNo: row.linked_student_reg_no || '',
+    department: row.department || '',
+    designation: row.designation || '',
+    mobile: row.mobile || '',
+    qualification: row.qualification || '',
+    facultyType: row.faculty_type || '',
+    specialization: row.specialization || '',
+    invitedAt: row.invited_at || null,
+    lastPasswordResetAt: row.last_password_reset_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at || row.created_at
   };
 }
 
@@ -535,8 +550,8 @@ export class VaultDB {
       case 'users': {
         const { data, error } = await supabase
           .from('profiles')
-          .select('id, email, full_name, role, status, created_at')
-          .order('created_at', { ascending: true });
+          .select(PROFILE_SELECT_COLS)
+          .order('created_at', { ascending: false });
         if (error) throw new Error(error.message);
         return (data || []).map(fromSupabaseProfileRow);
       }
@@ -614,11 +629,12 @@ export class VaultDB {
         return data ? { key: data.key, value: data.value } : undefined;
       }
       case 'users': {
-        const col = isUuid(key) ? 'id' : 'email';
+        const cleanKey = String(key).trim();
+        const col = isUuid(cleanKey) ? 'id' : (cleanKey.includes('@') ? 'email' : 'username');
         const { data, error } = await supabase
           .from('profiles')
-          .select('id, email, full_name, role, status, created_at')
-          .eq(col, String(key).trim())
+          .select(PROFILE_SELECT_COLS)
+          .eq(col, cleanKey)
           .maybeSingle();
         if (error) throw new Error(error.message);
         return fromSupabaseProfileRow(data);
@@ -1552,5 +1568,76 @@ export class VaultDB {
     );
 
     return student;
+  }
+
+  // Server-backed User Management operations (Supabase Edge Function: admin-user-management)
+  static async listSystemUsers() {
+    const res = await callEdgeFunction('admin-user-management', { action: 'list_users' });
+    return (res?.users || []).map(fromSupabaseProfileRow);
+  }
+
+  static async createSystemUser(payload) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'create_user',
+      payload
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'User account created successfully.'
+    };
+  }
+
+  static async updateSystemUser(payload) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'update_user',
+      payload
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'User account updated successfully.'
+    };
+  }
+
+  static async toggleSystemUserStatus(userId, status = null) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'toggle_status',
+      userId,
+      status
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'User status updated successfully.'
+    };
+  }
+
+  static async sendUserInvite(userId, redirectTo = undefined) {
+    return await callEdgeFunction('admin-user-management', {
+      action: 'send_invite',
+      userId,
+      redirectTo
+    });
+  }
+
+  static async sendUserPasswordReset(userId, redirectTo = undefined) {
+    return await callEdgeFunction('admin-user-management', {
+      action: 'send_password_reset',
+      userId,
+      redirectTo
+    });
+  }
+
+  static async setSystemUserPassword(userId, newPassword) {
+    return await callEdgeFunction('admin-user-management', {
+      action: 'set_password',
+      userId,
+      newPassword
+    });
+  }
+
+  static async deleteSystemUser(userId) {
+    return await callEdgeFunction('admin-user-management', {
+      action: 'delete_user',
+      userId
+    });
   }
 }

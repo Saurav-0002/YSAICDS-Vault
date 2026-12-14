@@ -1,0 +1,5 @@
+# Copy this file to local.properties (ignored by Git) in Android Studio.
+# sdk.dir is populated automatically by Android Studio on first project sync.
+# Public Supabase client credentials (never put service_role or DB passwords here):
+SUPABASE_URL=https://xtgoexpjjsgdxksmqwzs.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_N2BSC33dh3Pksd3xbG_Mog_FYOtjqCM

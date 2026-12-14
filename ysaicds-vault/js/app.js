@@ -2,6 +2,7 @@
 import { VaultDB } from './db.js?v=46';
 import { Auth } from './auth.js?v=45';
 import { UI } from './ui.js?v=47';
+import { openForgotPasswordModal, openChangePasswordModal } from './user-management.js?v=1';
 
 class App {
   constructor() {
@@ -129,19 +130,35 @@ class App {
     Auth.resetActivityTimer();
 
     const session = Auth.getCurrentSession();
+    if (Auth.hasPermission('is_student_only')) {
+      this.currentView = 'student_portal';
+    } else if (this.currentView === 'student_portal') {
+      this.currentView = 'dashboard';
+    }
     root.innerHTML = UI.renderShell(session, this.currentView);
     
     this.bindShellEvents();
     this.navigateTo(this.currentView);
+
+    if (Auth.hasPendingPasswordSetup()) {
+      setTimeout(() => openChangePasswordModal(UI, this, { forced: true }), 150);
+    }
   }
 
   // Navigate to a specific view
   async navigateTo(viewName) {
     if (!Auth.isLoggedIn()) return;
 
+    if (Auth.hasPermission('is_student_only') && viewName !== 'student_portal') {
+      this.showToast('Access Denied: Students can only access their own Student Vault Portal.', 'danger');
+      viewName = 'student_portal';
+    }
+
     // Verify RBAC access for viewName
     let hasAccess = true;
-    if (['admin_users', 'admin_logs', 'admin_backups'].includes(viewName)) {
+    if (viewName === 'admin_users') {
+      hasAccess = Auth.hasPermission('manage_system_users') || Auth.hasPermission('manage_department_users');
+    } else if (['admin_logs', 'admin_backups'].includes(viewName)) {
       hasAccess = Auth.hasPermission('manage_system_users');
     }
     
@@ -261,9 +278,23 @@ class App {
       } catch (err) {
         this.showToast(err.message, 'danger');
         btn.disabled = false;
-        btn.innerHTML = `Sign In <i class="fas fa-sign-in-alt"></i>`;
+        btn.innerHTML = `Sign In &nbsp;<i class="fas fa-arrow-right"></i>`;
       }
     });
+
+    const forgotBtn = document.getElementById('forgot-password-btn');
+    if (forgotBtn) {
+      forgotBtn.addEventListener('click', () => openForgotPasswordModal(UI, this));
+    }
+
+    const modal = document.getElementById('app-modal');
+    const closeIcon = document.getElementById('modal-close-icon');
+    if (closeIcon) closeIcon.onclick = () => UI.closeModal();
+    if (modal) {
+      modal.onclick = (e) => {
+        if (e.target === modal) UI.closeModal();
+      };
+    }
 
     // Show/Hide password visibility toggle on login screen
     const togglePasswordBtn = document.getElementById('toggle-password-visibility');
@@ -334,6 +365,16 @@ class App {
           const dropdown = document.getElementById('profile-dropdown');
           if (dropdown) dropdown.classList.add('d-none');
         }
+      });
+    }
+
+    // Change Password button
+    const changePwdBtn = document.getElementById('change-password-btn');
+    if (changePwdBtn) {
+      changePwdBtn.addEventListener('click', () => {
+        const dropdown = document.getElementById('profile-dropdown');
+        if (dropdown) dropdown.classList.add('d-none');
+        openChangePasswordModal(UI, this, { forced: false });
       });
     }
 
