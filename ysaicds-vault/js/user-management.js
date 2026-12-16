@@ -19,6 +19,28 @@ export function escHtml(val) {
     .replace(/'/g, '&#39;');
 }
 
+function safeUiErrorMessage(err, fallback = 'Operation failed. Please try again.') {
+  const raw = typeof err === 'string' ? err : (err?.message || '');
+  const trimmed = String(raw || '').split('\n')[0].trim();
+  if (!trimmed) return fallback;
+  if (/is not a function|cannot read propert|undefined is not|referenceerror|syntaxerror|typeerror/i.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
+}
+
+function showModalInlineError(el, message) {
+  if (!el) return;
+  el.textContent = message;
+  el.classList.remove('d-none');
+}
+
+function clearModalInlineError(el) {
+  if (!el) return;
+  el.textContent = '';
+  el.classList.add('d-none');
+}
+
 function roleBadgeClass(role) {
   switch (role) {
     case 'super_admin': return 'badge-danger';
@@ -392,6 +414,8 @@ export async function bindUserManagementEvents(appController, UI) {
           </label>
         </div>
 
+        <div id="um-c-error" class="d-none" role="alert" style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:0.65rem 0.85rem; border-radius:var(--radius-sm); font-size:0.84rem; font-weight:500;"></div>
+
         <div class="flex justify-end gap-2" style="margin-top:0.9rem;">
           <button type="button" class="btn btn-secondary" id="um-c-cancel">Cancel</button>
           <button type="submit" class="btn btn-primary" id="um-c-submit">
@@ -404,6 +428,7 @@ export async function bindUserManagementEvents(appController, UI) {
     UI.openModal('Create Synchronized User Account', bodyHtml);
     document.getElementById('um-c-cancel').onclick = () => UI.closeModal();
 
+    const errBox = document.getElementById('um-c-error');
     const roleSel = document.getElementById('um-c-role');
     const pickerWrap = document.getElementById('um-c-directory-picker-wrap');
     const picker = document.getElementById('um-c-picker');
@@ -555,10 +580,17 @@ export async function bindUserManagementEvents(appController, UI) {
       syncUsernamePreview();
     };
 
-    roleSel.onchange = syncRoleUi;
+    roleSel.onchange = () => {
+      clearModalInlineError(errBox);
+      syncRoleUi();
+    };
+    [idInput, nameInput, emailInput, pwdInput].forEach(inp => {
+      if (inp) inp.addEventListener('input', () => clearModalInlineError(errBox));
+    });
     idInput.oninput = syncUsernamePreview;
     emailInput.oninput = syncUsernamePreview;
     setupSel.onchange = () => {
+      clearModalInlineError(errBox);
       const isInvite = setupSel.value === 'invite';
       pwdWrap.classList.toggle('d-none', isInvite);
       pwdInput.required = !isInvite;
@@ -567,29 +599,78 @@ export async function bindUserManagementEvents(appController, UI) {
     syncRoleUi();
     pwdInput.required = setupSel.value !== 'invite';
 
+    let isCreatingAccount = false;
     document.getElementById('um-create-form').onsubmit = async (e) => {
       e.preventDefault();
+      if (isCreatingAccount) return;
+      clearModalInlineError(errBox);
+
       const role = roleSel.value;
       const setupMode = setupSel.value;
       const password = pwdInput.value;
+      const idVal = idInput.value.trim();
+      const fullName = nameInput.value.trim();
+      const officialEmail = emailInput.value.trim();
+      const generatedUsername = usernameInput.value.trim();
+
+      if (role === 'student' && !idVal) {
+        const msg = 'Student Registration Number is required.';
+        showModalInlineError(errBox, msg);
+        appController.showToast(msg, 'danger');
+        return;
+      }
+      if (['faculty', 'staff', 'dept_admin'].includes(role) && !idVal) {
+        const msg = 'Employee ID is required for this role.';
+        showModalInlineError(errBox, msg);
+        appController.showToast(msg, 'danger');
+        return;
+      }
+      if (role === 'read_only' && !idVal) {
+        const msg = 'Assigned login username is required for Read Only accounts.';
+        showModalInlineError(errBox, msg);
+        appController.showToast(msg, 'danger');
+        return;
+      }
+      if (!fullName) {
+        const msg = 'Full Name is required.';
+        showModalInlineError(errBox, msg);
+        appController.showToast(msg, 'danger');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(officialEmail)) {
+        const msg = 'Please enter a valid official email address.';
+        showModalInlineError(errBox, msg);
+        appController.showToast(msg, 'danger');
+        return;
+      }
+      if (!generatedUsername) {
+        const msg = 'Login Username could not be determined.';
+        showModalInlineError(errBox, msg);
+        appController.showToast(msg, 'danger');
+        return;
+      }
       if (setupMode === 'password' && password.length < 6) {
-        appController.showToast('Initial password must be at least 6 characters.', 'danger');
+        const msg = 'Initial password must be at least 6 characters.';
+        showModalInlineError(errBox, msg);
+        appController.showToast(msg, 'danger');
         return;
       }
 
       const submitBtn = document.getElementById('um-c-submit');
+      const cancelBtn = document.getElementById('um-c-cancel');
+      isCreatingAccount = true;
       submitBtn.disabled = true;
-      submitBtn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Creating...`;
+      if (cancelBtn) cancelBtn.disabled = true;
+      submitBtn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Creating Account...`;
 
       try {
-        const idVal = idInput.value.trim();
         const payload = {
           role,
-          fullName: nameInput.value.trim(),
-          officialEmail: emailInput.value.trim(),
+          fullName,
+          officialEmail,
           employeeId: ['faculty', 'staff', 'dept_admin'].includes(role) ? idVal : null,
           regNo: role === 'student' ? idVal : null,
-          username: usernameInput.value.trim(),
+          username: generatedUsername,
           mobile: mobileInput.value.trim(),
           department: role === 'student' ? null : deptInput.value.trim(),
           designation: role === 'faculty' || role === 'staff' ? desigInput.value.trim() : null,
@@ -604,12 +685,16 @@ export async function bindUserManagementEvents(appController, UI) {
         };
 
         const result = await VaultDB.createSystemUser(payload);
-        appController.showToast(result.message || 'Account created successfully.', 'success');
+        appController.showToast(escHtml(result.message || 'Account created successfully.'), 'success');
         UI.closeModal();
-        appController.navigateTo('admin_users');
+        await appController.navigateTo('admin_users');
       } catch (err) {
-        appController.showToast(err.message || 'Failed to create user account.', 'danger');
+        const safeMsg = safeUiErrorMessage(err, 'Unable to create user account. Please verify your details and try again.');
+        showModalInlineError(errBox, safeMsg);
+        appController.showToast(escHtml(safeMsg), 'danger');
+        isCreatingAccount = false;
         submitBtn.disabled = false;
+        if (cancelBtn) cancelBtn.disabled = false;
         submitBtn.innerHTML = `<i class="fas fa-user-plus"></i> Create Account`;
       }
     };
@@ -715,6 +800,7 @@ export async function bindUserManagementEvents(appController, UI) {
               <label class="form-label">Mobile Number</label>
               <input type="text" id="um-e-mobile" class="form-control" value="${escHtml(u.mobile)}" style="padding-left:0.9rem;">
             </div>
+            <div id="um-e-error" class="d-none" role="alert" style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:0.65rem 0.85rem; border-radius:var(--radius-sm); font-size:0.84rem; font-weight:500;"></div>
             <div class="flex justify-end gap-2" style="margin-top:0.75rem;">
               <button type="button" class="btn btn-secondary" id="um-e-cancel">Cancel</button>
               <button type="submit" class="btn btn-primary" id="um-e-save">Save Changes</button>
@@ -722,10 +808,17 @@ export async function bindUserManagementEvents(appController, UI) {
           </form>
         `);
         document.getElementById('um-e-cancel').onclick = () => UI.closeModal();
+        const editErrBox = document.getElementById('um-e-error');
+        let isUpdatingAccount = false;
         document.getElementById('um-edit-form').onsubmit = async (e) => {
           e.preventDefault();
+          if (isUpdatingAccount) return;
+          clearModalInlineError(editErrBox);
+
           const saveBtn = document.getElementById('um-e-save');
+          isUpdatingAccount = true;
           saveBtn.disabled = true;
+          saveBtn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Saving...`;
           try {
             const res = await VaultDB.updateSystemUser({
               userId: u.id,
@@ -739,12 +832,16 @@ export async function bindUserManagementEvents(appController, UI) {
               designation: document.getElementById('um-e-desig').value.trim(),
               mobile: document.getElementById('um-e-mobile').value.trim()
             });
-            appController.showToast(res.message, 'success');
+            appController.showToast(escHtml(res.message), 'success');
             UI.closeModal();
-            appController.navigateTo('admin_users');
+            await appController.navigateTo('admin_users');
           } catch (err) {
-            appController.showToast(err.message, 'danger');
+            const safeMsg = safeUiErrorMessage(err, 'Unable to update user account.');
+            showModalInlineError(editErrBox, safeMsg);
+            appController.showToast(escHtml(safeMsg), 'danger');
+            isUpdatingAccount = false;
             saveBtn.disabled = false;
+            saveBtn.innerText = 'Save Changes';
           }
         };
       };
@@ -797,13 +894,15 @@ export async function bindUserManagementEvents(appController, UI) {
                 <input type="password" id="um-r-newpwd" class="form-control has-toggle" placeholder="Minimum 6 characters" style="padding-left:0.9rem;" required>
                 <button type="button" class="password-toggle-btn" id="um-r-eye"><i class="fas fa-eye"></i></button>
               </div>
+              <div id="um-r-error" class="d-none" role="alert" style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:0.65rem 0.85rem; border-radius:var(--radius-sm); font-size:0.84rem; font-weight:500;"></div>
               <div class="flex justify-end gap-2" style="margin-top:0.5rem;">
                 <button type="button" class="btn btn-secondary" id="um-r-cancel">Close</button>
-                <button type="submit" class="btn btn-primary">Update Password</button>
+                <button type="submit" class="btn btn-primary" id="um-r-submit">Update Password</button>
               </div>
             </form>
           </div>
         `);
+        const pwdErrBox = document.getElementById('um-r-error');
         document.getElementById('um-r-cancel').onclick = () => UI.closeModal();
         document.getElementById('um-r-eye').onclick = () => {
           const inp = document.getElementById('um-r-newpwd');
@@ -813,26 +912,47 @@ export async function bindUserManagementEvents(appController, UI) {
           if (icon) icon.className = h ? 'fas fa-eye-slash' : 'fas fa-eye';
         };
         document.getElementById('um-r-email-btn').onclick = async () => {
+          clearModalInlineError(pwdErrBox);
           try {
             const res = await VaultDB.sendUserPasswordReset(u.id, `${window.location.origin}${window.location.pathname}`);
-            appController.showToast(res.message, 'success');
+            appController.showToast(escHtml(res.message), 'success');
           } catch (err) {
-            appController.showToast(err.message, 'danger');
+            const safeMsg = safeUiErrorMessage(err, 'Unable to send password reset email.');
+            showModalInlineError(pwdErrBox, safeMsg);
+            appController.showToast(escHtml(safeMsg), 'danger');
           }
         };
+        let isUpdatingPwd = false;
         document.getElementById('um-r-pwd-form').onsubmit = async (e) => {
           e.preventDefault();
+          if (isUpdatingPwd) return;
+          clearModalInlineError(pwdErrBox);
           const pwd = document.getElementById('um-r-newpwd').value;
           if (pwd.length < 6) {
-            appController.showToast('Password must be at least 6 characters.', 'danger');
+            const msg = 'Password must be at least 6 characters.';
+            showModalInlineError(pwdErrBox, msg);
+            appController.showToast(msg, 'danger');
             return;
+          }
+          const btn = document.getElementById('um-r-submit');
+          isUpdatingPwd = true;
+          if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Updating...`;
           }
           try {
             const res = await VaultDB.setSystemUserPassword(u.id, pwd);
-            appController.showToast(res.message, 'success');
+            appController.showToast(escHtml(res.message), 'success');
             UI.closeModal();
           } catch (err) {
-            appController.showToast(err.message, 'danger');
+            const safeMsg = safeUiErrorMessage(err, 'Unable to update password.');
+            showModalInlineError(pwdErrBox, safeMsg);
+            appController.showToast(escHtml(safeMsg), 'danger');
+            isUpdatingPwd = false;
+            if (btn) {
+              btn.disabled = false;
+              btn.innerText = 'Update Password';
+            }
           }
         };
       };
@@ -1078,4 +1198,40 @@ export function openChangePasswordModal(UI, appController, { forced = false } = 
       btn.disabled = false;
     }
   };
+}
+
+export function openAboutAppModal(UI) {
+  UI.openModal('About YSAICDS Vault', `
+    <div class="flex flex-column gap-3" style="font-size:0.9rem;">
+      <div style="display:flex; align-items:center; gap:0.85rem; background:var(--background); padding:0.9rem; border-radius:var(--radius-md);">
+        <img src="images/ysaicds-logo.jpg" alt="YSAICDS Logo" style="width:54px; height:54px; border-radius:50%; object-fit:cover; border:2px solid var(--primary);">
+        <div>
+          <div class="font-bold" style="font-size:1.05rem;">YSAICDS Vault <span class="badge badge-info" style="font-size:0.74rem;">v2.0.0</span></div>
+          <div class="text-muted" style="font-size:0.82rem;">Department Information &amp; Document Management System</div>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr; gap:0.5rem; padding:0.25rem 0;">
+        <div><strong>Department Context:</strong> Yogananda School of AI, Computer and Data Sciences (YSAICDS), Shoolini University</div>
+        <div><strong>Project Maintainer:</strong> Saurav Sharma</div>
+        <div><strong>Platforms:</strong> Web Application (HTML/CSS/JS on Vercel) &amp; Native Android App (Kotlin / Jetpack Compose)</div>
+        <div><strong>Cloud Backend:</strong> Supabase (PostgreSQL with Row-Level Security, Supabase Auth, Edge Functions &amp; Private Storage bucket <code>ysaicds-vault-documents</code>)</div>
+        <div><strong>Source Repository:</strong> <a href="https://github.com/Saurav-0002/YSAICDS-Vault" target="_blank" rel="noopener noreferrer">github.com/Saurav-0002/YSAICDS-Vault</a></div>
+      </div>
+
+      <div style="background:var(--background); padding:0.85rem; border-radius:var(--radius-sm); font-size:0.83rem; color:var(--text-muted); line-height:1.45;">
+        <strong>Privacy &amp; Data Protection Summary:</strong> Authentication is handled securely via Supabase Auth with zero plaintext password storage and a 15-minute session inactivity timeout. Access to student, PhD scholar, faculty, staff, and document records is enforced server-side by PostgreSQL Row-Level Security (RLS) policies. Maintained independently by Saurav Sharma for YSAICDS departmental workflows without asserting formal institutional ownership or endorsement.
+      </div>
+
+      <div style="font-size:0.78rem; color:var(--text-muted); text-align:center;">
+        &copy; 2026 Saurav Sharma &bull; Built for YSAICDS, Shoolini University
+      </div>
+
+      <div class="flex justify-end">
+        <button type="button" class="btn btn-secondary" id="um-about-close">Close</button>
+      </div>
+    </div>
+  `);
+  const closeBtn = document.getElementById('um-about-close');
+  if (closeBtn) closeBtn.onclick = () => UI.closeModal();
 }

@@ -87,6 +87,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
 
     val permissions = listOf(
         "Manage System Users" to session.role.canManageSystemUsers,
@@ -587,12 +588,22 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Organization: YSAICDS, Shoolini University, Solan (H.P.)",
+                    text = "Department Context: ${BuildConfig.ORGANIZATION_NAME}, ${BuildConfig.INSTITUTION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Project URL: ${BuildConfig.SUPABASE_URL}",
+                    text = "Project Maintainer: ${BuildConfig.BUILD_MAINTAINER}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Repository: ${BuildConfig.REPOSITORY_URL}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Web Application: ${BuildConfig.WEB_APP_URL}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -606,7 +617,53 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(
+                    text = "© 2026 ${BuildConfig.BUILD_MAINTAINER}. Independently maintained application built for YSAICDS departmental workflows.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedButton(onClick = { showAboutDialog = true }) {
+                    Text("About & Data Protection Notice")
+                }
             }
+        }
+
+        if (showAboutDialog) {
+            AlertDialog(
+                onDismissRequest = { showAboutDialog = false },
+                title = { Text("About YSAICDS Vault") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Built for: ${BuildConfig.ORGANIZATION_NAME}, ${BuildConfig.INSTITUTION_NAME}.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "Maintainer: ${BuildConfig.BUILD_MAINTAINER}. This project is maintained independently and does not assert formal institutional legal endorsement.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "Data Handling: Uses Supabase Auth, PostgreSQL with Row-Level Security (RLS), private Supabase Storage (${BuildConfig.STORAGE_BUCKET}), and server-side Edge Functions. Only official department/academic records entered by authorized administrators are stored.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Copyright © 2026 ${BuildConfig.BUILD_MAINTAINER}.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showAboutDialog = false }) { Text("Close") }
+                }
+            )
         }
 
         OutlinedButton(

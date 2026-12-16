@@ -4,12 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,6 +30,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -42,6 +54,8 @@ import edu.shoolini.ysaicds.vault.feature.students.StudentManagementViewModel
 import edu.shoolini.ysaicds.vault.feature.students.StudentPortalViewModel
 import edu.shoolini.ysaicds.vault.feature.users.UserManagementViewModel
 import edu.shoolini.ysaicds.vault.ui.VaultMainShell
+import edu.shoolini.ysaicds.vault.ui.theme.VaultTealDark
+import edu.shoolini.ysaicds.vault.ui.theme.VaultTealPrimary
 import edu.shoolini.ysaicds.vault.ui.theme.YsaicdsVaultTheme
 
 /**
@@ -183,15 +197,52 @@ private fun YsaicdsVaultAppRoot(
             when {
                 uiState.isRestoringSession -> {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Surface(
+                            shape = CircleShape,
+                            border = BorderStroke(2.dp, VaultTealPrimary),
+                            color = Color.White,
+                            modifier = Modifier.size(92.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ysaicds_logo),
+                                contentDescription = stringResource(id = R.string.app_name),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Verifying Vault session...",
+                            text = stringResource(id = R.string.app_name),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(id = R.string.app_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VaultTealDark,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Verifying encrypted Vault session...",
                             style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} • ${BuildConfig.BUILD_MAINTAINER}",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

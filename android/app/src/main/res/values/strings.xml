@@ -1,6 +1,9 @@
 <resources>
     <string name="app_name">YSAICDS Vault</string>
     <string name="app_subtitle">Department Information &amp; Document Management System</string>
-    <string name="university_name">Yogananda School of AI, Computer &amp; Data Sciences</string>
-    <string name="security_footer">Secure Role-Based Access • Supabase Cloud</string>
+    <string name="university_name">Yogananda School of AI, Computer &amp; Data Sciences (YSAICDS)</string>
+    <string name="institution_name">Shoolini University</string>
+    <string name="maintainer_name">Saurav Sharma</string>
+    <string name="copyright_notice">© 2026 Saurav Sharma • Built for YSAICDS, Shoolini University</string>
+    <string name="security_footer">Secure Role-Based Access • Supabase Cloud • v2.0.0</string>
 </resources>

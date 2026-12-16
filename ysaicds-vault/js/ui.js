@@ -19,7 +19,7 @@ function loadScript(url) {
   });
 }
 import { Auth } from './auth.js?v=45';
-import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView } from './user-management.js?v=1';
+import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView } from './user-management.js?v=2';
 import { ExcelEngine, SCHEMAS } from './excel.js?v=21';
 import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=42';
 
@@ -2093,8 +2093,13 @@ export class UI {
           </form>
           
           <div class="text-center" style="font-size: 0.82rem; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 1.25rem;">
-            <i class="fas fa-shield-halved" style="color: var(--primary); margin-right: 0.35rem;"></i>
-            Secure Role-Based Access &bull; YSAICDS Vault v2.0
+            <div>
+              <i class="fas fa-shield-halved" style="color: var(--primary); margin-right: 0.35rem;"></i>
+              Secure Role-Based Access &bull; YSAICDS Vault v2.0.0
+            </div>
+            <div style="font-size: 0.74rem; margin-top: 0.35rem; opacity: 0.85;">
+              Built for YSAICDS, Shoolini University &bull; Maintained by Saurav Sharma
+            </div>
           </div>
         </div>
       </div>
@@ -2206,6 +2211,9 @@ export class UI {
                 <div style="font-size: 0.78rem; margin-bottom: 0.75rem; color: var(--text-muted); word-break: break-all;">
                   Email: ${session.email || session.username}
                 </div>
+                <button id="about-app-btn" class="btn btn-secondary btn-sm w-100" style="margin-bottom: 0.45rem;">
+                  <i class="fas fa-circle-info"></i> About &amp; Privacy
+                </button>
                 <button id="change-password-btn" class="btn btn-secondary btn-sm w-100" style="margin-bottom: 0.45rem;">
                   <i class="fas fa-key"></i> Change Password
                 </button>
@@ -2250,6 +2258,14 @@ export class UI {
 
           <!-- Core view mounts -->
           <div id="content-area" class="content-body animate-fade-in"></div>
+
+          <footer class="app-footer" style="padding: 0.85rem 1.5rem 1.25rem; font-size: 0.78rem; color: var(--text-muted); border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem;">
+            <span>YSAICDS Vault v2.0.0 &bull; Built for Yogananda School of AI, Computer and Data Sciences (YSAICDS), Shoolini University</span>
+            <span>
+              &copy; 2026 Saurav Sharma &bull;
+              <button type="button" id="footer-about-btn" style="background:none;border:none;color:var(--primary);cursor:pointer;padding:0;font-size:inherit;font-weight:600;">About &amp; Privacy</button>
+            </span>
+          </footer>
         </main>
       </div>
       

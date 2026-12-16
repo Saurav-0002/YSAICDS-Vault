@@ -29,8 +29,8 @@ android {
         applicationId = "edu.shoolini.ysaicds.vault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -47,6 +47,11 @@ android {
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabasePublishableKey\"")
         buildConfigField("String", "STORAGE_BUCKET", "\"ysaicds-vault-documents\"")
+        buildConfigField("String", "BUILD_MAINTAINER", "\"Saurav Sharma\"")
+        buildConfigField("String", "ORGANIZATION_NAME", "\"Yogananda School of AI, Computer and Data Sciences (YSAICDS)\"")
+        buildConfigField("String", "INSTITUTION_NAME", "\"Shoolini University\"")
+        buildConfigField("String", "REPOSITORY_URL", "\"https://github.com/Saurav-0002/YSAICDS-Vault\"")
+        buildConfigField("String", "WEB_APP_URL", "\"https://ysaicds-vault.vercel.app/\"")
     }
 
     val keystoreProps = Properties().apply {

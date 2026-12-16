@@ -65,10 +65,14 @@ Deno.serve(async (req: Request) => {
       const resolved = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 
       if (resolved && resolved.status === 'active' && resolved.email) {
-        await anonClient.auth.resetPasswordForEmail(
-          resolved.email,
-          redirectTo ? { redirectTo } : undefined,
-        ).catch(() => null);
+        try {
+          await anonClient.auth.resetPasswordForEmail(
+            resolved.email,
+            redirectTo ? { redirectTo } : undefined,
+          );
+        } catch (resetEx) {
+          console.warn('Password reset mail dispatch warning:', resetEx instanceof Error ? resetEx.message : String(resetEx));
+        }
       }
 
       // Always return the same neutral message to prevent username or email enumeration.
@@ -150,6 +154,6 @@ Deno.serve(async (req: Request) => {
     });
   } catch (err) {
     console.error('auth-username-login unexpected error:', err);
-    return jsonResponse({ error: err instanceof Error ? err.message : 'Unexpected server error.' }, 500);
+    return jsonResponse({ error: 'Authentication service encountered an unexpected error. Please try again.' }, 500);
   }
 });

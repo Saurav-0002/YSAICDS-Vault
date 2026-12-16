@@ -100,15 +100,15 @@ class UserManagementViewModel(
     }
 
     fun openCreateDialog(initialRole: AppRole = AppRole.FACULTY) {
-        _uiState.update { it.copy(createInitialRole = initialRole, actionMessage = null) }
+        _uiState.update { it.copy(createInitialRole = initialRole, actionMessage = null, dialogErrorMessage = null) }
     }
 
     fun closeCreateDialog() {
-        _uiState.update { it.copy(createInitialRole = null) }
+        _uiState.update { it.copy(createInitialRole = null, dialogErrorMessage = null) }
     }
 
     fun openViewDialog(user: UserProfile) {
-        _uiState.update { it.copy(viewingUser = user) }
+        _uiState.update { it.copy(viewingUser = user, dialogErrorMessage = null) }
     }
 
     fun closeViewDialog() {
@@ -116,19 +116,23 @@ class UserManagementViewModel(
     }
 
     fun openEditDialog(user: UserProfile) {
-        _uiState.update { it.copy(editingUser = user) }
+        _uiState.update { it.copy(editingUser = user, dialogErrorMessage = null) }
     }
 
     fun closeEditDialog() {
-        _uiState.update { it.copy(editingUser = null) }
+        _uiState.update { it.copy(editingUser = null, dialogErrorMessage = null) }
     }
 
     fun openPasswordDialog(user: UserProfile) {
-        _uiState.update { it.copy(passwordDialogUser = user) }
+        _uiState.update { it.copy(passwordDialogUser = user, dialogErrorMessage = null) }
     }
 
     fun closePasswordDialog() {
-        _uiState.update { it.copy(passwordDialogUser = null) }
+        _uiState.update { it.copy(passwordDialogUser = null, dialogErrorMessage = null) }
+    }
+
+    fun clearDialogError() {
+        _uiState.update { it.copy(dialogErrorMessage = null) }
     }
 
     fun requestDeleteUser(user: UserProfile) {
@@ -140,14 +144,16 @@ class UserManagementViewModel(
     }
 
     fun createUser(request: CreateUserAccountRequest, session: UserSession) {
+        if (_uiState.value.isSubmitting) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, actionMessage = null) }
+            _uiState.update { it.copy(isSubmitting = true, actionMessage = null, dialogErrorMessage = null) }
             when (val res = repository.createUser(request)) {
                 is UserActionResult.Success -> {
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
                             createInitialRole = null,
+                            dialogErrorMessage = null,
                             actionMessage = res.message
                         )
                     }
@@ -157,6 +163,7 @@ class UserManagementViewModel(
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
+                            dialogErrorMessage = res.message,
                             actionMessage = res.message
                         )
                     }
@@ -166,14 +173,16 @@ class UserManagementViewModel(
     }
 
     fun updateUser(request: UpdateUserAccountRequest, session: UserSession) {
+        if (_uiState.value.isSubmitting) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, actionMessage = null) }
+            _uiState.update { it.copy(isSubmitting = true, actionMessage = null, dialogErrorMessage = null) }
             when (val res = repository.updateUser(request)) {
                 is UserActionResult.Success -> {
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
                             editingUser = null,
+                            dialogErrorMessage = null,
                             actionMessage = res.message
                         )
                     }
@@ -183,6 +192,7 @@ class UserManagementViewModel(
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
+                            dialogErrorMessage = res.message,
                             actionMessage = res.message
                         )
                     }
@@ -223,42 +233,58 @@ class UserManagementViewModel(
     }
 
     fun sendPasswordReset(user: UserProfile, session: UserSession) {
+        if (_uiState.value.isSubmitting) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, actionMessage = null) }
+            _uiState.update { it.copy(isSubmitting = true, actionMessage = null, dialogErrorMessage = null) }
             when (val res = repository.sendPasswordReset(user.id)) {
                 is UserActionResult.Success -> {
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
                             passwordDialogUser = null,
+                            dialogErrorMessage = null,
                             actionMessage = res.message
                         )
                     }
                     load(session, isRefresh = true)
                 }
                 is UserActionResult.Error -> {
-                    _uiState.update { it.copy(isSubmitting = false, actionMessage = res.message) }
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            dialogErrorMessage = res.message,
+                            actionMessage = res.message
+                        )
+                    }
                 }
             }
         }
     }
 
     fun setUserPassword(user: UserProfile, newPassword: String, session: UserSession) {
+        if (_uiState.value.isSubmitting) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, actionMessage = null) }
+            _uiState.update { it.copy(isSubmitting = true, actionMessage = null, dialogErrorMessage = null) }
             when (val res = repository.setUserPassword(user.id, newPassword)) {
                 is UserActionResult.Success -> {
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
                             passwordDialogUser = null,
+                            dialogErrorMessage = null,
                             actionMessage = res.message
                         )
                     }
                     load(session, isRefresh = true)
                 }
                 is UserActionResult.Error -> {
-                    _uiState.update { it.copy(isSubmitting = false, actionMessage = res.message) }
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            dialogErrorMessage = res.message,
+                            actionMessage = res.message
+                        )
+                    }
                 }
             }
         }

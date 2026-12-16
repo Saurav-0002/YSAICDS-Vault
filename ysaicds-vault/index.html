@@ -64,9 +64,13 @@
     });
   </script>
   
-  <!-- SEO Elements -->
-  <title>YSAICDS Vault - Department Information & Document Management System</title>
-  <meta name="description" content="YSAICDS Vault is a secure, role-based records and document management system for the Yogananda School of AI, Computer and Data Sciences, Shoolini University.">
+  <!-- SEO & Branding Metadata -->
+  <title>YSAICDS Vault v2.0.0 — Department Information & Document Management System</title>
+  <meta name="description" content="YSAICDS Vault is a secure, role-based records and document management system built for the Yogananda School of AI, Computer and Data Sciences (YSAICDS), Shoolini University.">
+  <meta name="author" content="Saurav Sharma">
+  <meta name="theme-color" content="#0f766e">
+  <link rel="icon" type="image/jpeg" href="images/ysaicds-logo.jpg">
+  <link rel="apple-touch-icon" href="images/ysaicds-logo.jpg">
   
   <!-- CDNs for Styling, Typography, and Excel Parsing -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer">
@@ -87,10 +91,11 @@
 
   <!-- Single Page Application Root mount -->
   <div id="app-root">
-    <!-- Full-page loader during IndexedDB initialization -->
-    <div class="flex align-center justify-center" style="min-height: 100vh; flex-direction: column; gap: 1rem; background-color: #fafbfc;">
-      <i class="fas fa-spinner fa-spin" style="font-size: 3rem; color: #1e3a8a;"></i>
-      <span style="font-family: 'Outfit', sans-serif; font-size: 1.1rem; color: #6b7280; font-weight: 500;">Loading YSAICDS Vault...</span>
+    <!-- Full-page loader during authentication & cloud session verification -->
+    <div class="flex align-center justify-center" style="min-height: 100vh; flex-direction: column; gap: 0.75rem; background-color: #fafbfc; text-align: center; padding: 1.5rem;">
+      <i class="fas fa-spinner fa-spin" style="font-size: 2.75rem; color: #0f766e;"></i>
+      <span style="font-family: 'Outfit', sans-serif; font-size: 1.15rem; color: #1e293b; font-weight: 600;">Initializing YSAICDS Vault v2.0.0...</span>
+      <div style="font-family: 'Outfit', sans-serif; font-size: 0.85rem; color: #64748b;">Yogananda School of AI, Computer &amp; Data Sciences &bull; Shoolini University</div>
     </div>
   </div>
 

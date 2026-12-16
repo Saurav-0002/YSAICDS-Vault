@@ -109,6 +109,7 @@ fun UserManagementScreen(
     onConfirmDelete: () -> Unit,
     onCancelDelete: () -> Unit,
     onClearActionMessage: () -> Unit,
+    onClearDialogError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isSuperAdmin = session.role == AppRole.SUPER_ADMIN
@@ -349,6 +350,8 @@ fun UserManagementScreen(
             staffOptions = uiState.staffOptions,
             studentOptions = uiState.studentOptions,
             isSubmitting = uiState.isSubmitting,
+            serverError = uiState.dialogErrorMessage,
+            onClearServerError = onClearDialogError,
             onDismiss = onCloseCreateDialog,
             onSubmit = onCreateUser
         )
@@ -385,6 +388,7 @@ fun UserManagementScreen(
             user = user,
             isSuperAdmin = isSuperAdmin,
             isSubmitting = uiState.isSubmitting,
+            serverError = uiState.dialogErrorMessage,
             onDismiss = onCloseEditDialog,
             onSubmit = onUpdateUser
         )
@@ -394,6 +398,7 @@ fun UserManagementScreen(
         PasswordManagementDialog(
             user = user,
             isSubmitting = uiState.isSubmitting,
+            serverError = uiState.dialogErrorMessage,
             onDismiss = onClosePasswordDialog,
             onSendResetEmail = { onSendPasswordReset(user) },
             onSetPassword = { pwd -> onSetUserPassword(user, pwd) }
@@ -582,6 +587,8 @@ private fun CreateUserAccountDialog(
     staffOptions: List<DirectoryPickOption>,
     studentOptions: List<DirectoryPickOption>,
     isSubmitting: Boolean,
+    serverError: String?,
+    onClearServerError: () -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (CreateUserAccountRequest) -> Unit
 ) {
@@ -825,26 +832,36 @@ private fun CreateUserAccountDialog(
                     }
                 }
 
-                if (!validationError.isNullOrBlank()) {
-                    Text(
-                        text = validationError.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                val activeError = validationError ?: serverError
+                if (!activeError.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = activeError,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
+                    onClearServerError()
                     val cleanName = fullName.trim()
                     val cleanEmail = officialEmail.trim()
                     val cleanId = idValue.trim()
+                    val emailRegex = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
                     when {
                         selectedRole != AppRole.SUPER_ADMIN && cleanId.isEmpty() ->
                             validationError = "Employee ID / Registration Number / Username is required."
                         cleanName.isEmpty() -> validationError = "Full Name is required."
-                        !cleanEmail.contains("@") -> validationError = "Valid official email is required."
+                        !emailRegex.matches(cleanEmail) -> validationError = "Valid official email is required."
                         setupMode == AccountSetupMode.PASSWORD && password.length < 6 ->
                             validationError = "Password must be at least 6 characters."
                         else -> onSubmit(
@@ -886,6 +903,7 @@ private fun EditUserAccountDialog(
     user: UserProfile,
     isSuperAdmin: Boolean,
     isSubmitting: Boolean,
+    serverError: String?,
     onDismiss: () -> Unit,
     onSubmit: (UpdateUserAccountRequest) -> Unit
 ) {
@@ -978,6 +996,20 @@ private fun EditUserAccountDialog(
                         }
                     }
                 }
+                if (!serverError.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = serverError,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1014,6 +1046,7 @@ private fun EditUserAccountDialog(
 private fun PasswordManagementDialog(
     user: UserProfile,
     isSubmitting: Boolean,
+    serverError: String?,
     onDismiss: () -> Unit,
     onSendResetEmail: () -> Unit,
     onSetPassword: (String) -> Unit
@@ -1054,6 +1087,20 @@ private fun PasswordManagementDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!serverError.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = serverError,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
             }
         },
         confirmButton = {

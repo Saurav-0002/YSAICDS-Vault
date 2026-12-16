@@ -334,7 +334,8 @@ internal fun UserManagementRoute(
         onRequestDelete = { u -> onUserInteraction(); viewModel.requestDeleteUser(u) },
         onConfirmDelete = { onUserInteraction(); viewModel.confirmDeleteUser(session) },
         onCancelDelete = viewModel::cancelDeleteUser,
-        onClearActionMessage = viewModel::clearActionMessage
+        onClearActionMessage = viewModel::clearActionMessage,
+        onClearDialogError = viewModel::clearDialogError
     )
 }
 

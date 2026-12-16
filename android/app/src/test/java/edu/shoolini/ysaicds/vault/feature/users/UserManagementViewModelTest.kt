@@ -146,6 +146,38 @@ class UserManagementViewModelTest {
         assertTrue(vm.uiState.value.isUnauthorized)
     }
 
+    @Test
+    fun `createUser error keeps dialog open and exposes dialogErrorMessage`() = runTest {
+        val repo = FakeUserManagementRepository(
+            createError = "Employee ID \"SU5147\" is already linked to another user account."
+        )
+        val vm = UserManagementViewModel(repo)
+        val session = superAdminSession()
+
+        vm.openCreateDialog(AppRole.FACULTY)
+        vm.createUser(
+            CreateUserAccountRequest(
+                role = AppRole.FACULTY,
+                fullName = "Dr. Duplicate",
+                officialEmail = "dup@shooliniuniversity.com",
+                employeeId = "SU5147",
+                username = "SU5147",
+                setupMode = AccountSetupMode.PASSWORD,
+                password = "Password123"
+            ),
+            session = session
+        )
+
+        assertEquals(AppRole.FACULTY, vm.uiState.value.createInitialRole)
+        assertEquals(
+            "Employee ID \"SU5147\" is already linked to another user account.",
+            vm.uiState.value.dialogErrorMessage
+        )
+
+        vm.clearDialogError()
+        assertNull(vm.uiState.value.dialogErrorMessage)
+    }
+
     private fun superAdminSession() = UserSession(
         userId = "sa-1",
         email = "saurabhsharma7707@gmail.com",
@@ -155,7 +187,8 @@ class UserManagementViewModelTest {
     )
 
     private class FakeUserManagementRepository(
-        var users: List<UserProfile> = emptyList()
+        var users: List<UserProfile> = emptyList(),
+        var createError: String? = null
     ) : UserManagementRepository {
         var lastCreated: CreateUserAccountRequest? = null
 
@@ -173,6 +206,7 @@ class UserManagementViewModelTest {
 
         override suspend fun createUser(request: CreateUserAccountRequest): UserActionResult {
             lastCreated = request
+            createError?.let { return UserActionResult.Error(it) }
             return UserActionResult.Success("Created account ${request.username}")
         }
 

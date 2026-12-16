@@ -2,7 +2,7 @@
 import { VaultDB } from './db.js?v=46';
 import { Auth } from './auth.js?v=45';
 import { UI } from './ui.js?v=47';
-import { openForgotPasswordModal, openChangePasswordModal } from './user-management.js?v=1';
+import { openForgotPasswordModal, openChangePasswordModal, openAboutAppModal } from './user-management.js?v=2';
 
 class App {
   constructor() {
@@ -366,6 +366,20 @@ class App {
           if (dropdown) dropdown.classList.add('d-none');
         }
       });
+    }
+
+    // About & Privacy modal triggers
+    const aboutAppBtn = document.getElementById('about-app-btn');
+    if (aboutAppBtn) {
+      aboutAppBtn.addEventListener('click', () => {
+        const dropdown = document.getElementById('profile-dropdown');
+        if (dropdown) dropdown.classList.add('d-none');
+        openAboutAppModal(UI);
+      });
+    }
+    const footerAboutBtn = document.getElementById('footer-about-btn');
+    if (footerAboutBtn) {
+      footerAboutBtn.addEventListener('click', () => openAboutAppModal(UI));
     }
 
     // Change Password button

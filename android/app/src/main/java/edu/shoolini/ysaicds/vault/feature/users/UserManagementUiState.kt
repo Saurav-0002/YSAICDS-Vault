@@ -12,6 +12,7 @@ data class UserManagementUiState(
     val isNetworkError: Boolean = false,
     val errorMessage: String? = null,
     val actionMessage: String? = null,
+    val dialogErrorMessage: String? = null,
     val users: List<UserProfile> = emptyList(),
     val facultyOptions: List<DirectoryPickOption> = emptyList(),
     val staffOptions: List<DirectoryPickOption> = emptyList(),

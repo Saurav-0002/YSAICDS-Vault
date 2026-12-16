@@ -126,15 +126,20 @@ async function writeAuditLog(
   action: string,
   details: string,
 ) {
-  await adminClient.from('activity_logs').insert({
-    user_id: caller.id,
-    username: caller.username || caller.email,
-    user_name: caller.full_name || caller.username || caller.email,
-    action,
-    details,
-  }).catch((err) => {
-    console.warn('Audit log write skipped:', err?.message || err);
-  });
+  try {
+    const { error } = await adminClient.from('activity_logs').insert({
+      user_id: caller.id,
+      username: caller.username || caller.email,
+      user_name: caller.full_name || caller.username || caller.email,
+      action,
+      details,
+    });
+    if (error) {
+      console.warn('Audit log write skipped:', error.message);
+    }
+  } catch (err) {
+    console.warn('Audit log write skipped:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 async function assertNoProfileDuplicates(
@@ -192,7 +197,7 @@ async function assertNoProfileDuplicates(
     let q = adminClient
       .from('profiles')
       .select('id')
-      .eq('linked_faculty_id', params.linkedFacultyId)
+      .ilike('linked_faculty_id', escapeIlike(params.linkedFacultyId))
       .limit(1);
     if (params.excludeUserId) q = q.neq('id', params.excludeUserId);
     const { data } = await q;
@@ -205,7 +210,7 @@ async function assertNoProfileDuplicates(
     let q = adminClient
       .from('profiles')
       .select('id')
-      .eq('linked_staff_id', params.linkedStaffId)
+      .ilike('linked_staff_id', escapeIlike(params.linkedStaffId))
       .limit(1);
     if (params.excludeUserId) q = q.neq('id', params.excludeUserId);
     const { data } = await q;
@@ -218,7 +223,7 @@ async function assertNoProfileDuplicates(
     let q = adminClient
       .from('profiles')
       .select('id')
-      .eq('linked_student_reg_no', params.linkedStudentRegNo)
+      .ilike('linked_student_reg_no', escapeIlike(params.linkedStudentRegNo))
       .limit(1);
     if (params.excludeUserId) q = q.neq('id', params.excludeUserId);
     const { data } = await q;
@@ -434,6 +439,19 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: dupError }, 409);
       }
 
+      let insertedDirectoryRecord: { table: 'faculty' | 'staff'; pkCol: string; pkVal: string } | null = null;
+      const rollbackInsertedDirectoryRecord = async () => {
+        if (!insertedDirectoryRecord) return;
+        try {
+          await adminClient
+            .from(insertedDirectoryRecord.table)
+            .delete()
+            .eq(insertedDirectoryRecord.pkCol, insertedDirectoryRecord.pkVal);
+        } catch (rbErr) {
+          console.warn('Directory rollback skipped:', rbErr instanceof Error ? rbErr.message : String(rbErr));
+        }
+      };
+
       // Sync linked departmental directory record BEFORE or WITH auth creation (no duplicate rows).
       if (role === 'faculty' && linkedFacultyId) {
         const { data: existingFac } = await adminClient
@@ -469,6 +487,9 @@ Deno.serve(async (req: Request) => {
         if (facUpsertErr) {
           return jsonResponse({ error: `Failed to sync faculty directory record: ${facUpsertErr.message}` }, 500);
         }
+        if (!existingFac) {
+          insertedDirectoryRecord = { table: 'faculty', pkCol: 'faculty_id', pkVal: linkedFacultyId };
+        }
       } else if (role === 'staff' && linkedStaffId) {
         const { data: existingStaff } = await adminClient
           .from('staff')
@@ -499,6 +520,9 @@ Deno.serve(async (req: Request) => {
 
         if (staffUpsertErr) {
           return jsonResponse({ error: `Failed to sync staff directory record: ${staffUpsertErr.message}` }, 500);
+        }
+        if (!existingStaff) {
+          insertedDirectoryRecord = { table: 'staff', pkCol: 'staff_id', pkVal: linkedStaffId };
         }
       } else if (role === 'student' && linkedStudentRegNo) {
         const { data: existingStu } = await adminClient
@@ -533,6 +557,7 @@ Deno.serve(async (req: Request) => {
           },
         );
         if (inviteErr || !inviteData?.user) {
+          await rollbackInsertedDirectoryRecord();
           return jsonResponse({ error: inviteErr?.message || 'Failed to send invitation email.' }, 400);
         }
         createdUserId = inviteData.user.id;
@@ -550,6 +575,7 @@ Deno.serve(async (req: Request) => {
           ban_duration: accountStatus === 'inactive' ? '876000h' : 'none',
         });
         if (createErr || !createData?.user) {
+          await rollbackInsertedDirectoryRecord();
           return jsonResponse({ error: createErr?.message || 'Failed to create authentication user.' }, 400);
         }
         createdUserId = createData.user.id;
@@ -583,22 +609,33 @@ Deno.serve(async (req: Request) => {
         .single();
 
       if (profileErr) {
-        // Roll back newly created auth user so no orphan remains.
-        await adminClient.auth.admin.deleteUser(createdUserId).catch(() => null);
+        // Roll back newly created auth user and new directory entry so no orphans remain.
+        try {
+          await adminClient.auth.admin.deleteUser(createdUserId);
+        } catch (delEx) {
+          console.warn('Auth rollback skipped:', delEx instanceof Error ? delEx.message : String(delEx));
+        }
+        await rollbackInsertedDirectoryRecord();
         return jsonResponse({ error: `Failed to save user profile: ${profileErr.message}` }, 500);
       }
 
       // Backfill faculty_user_id on existing assignments if this faculty member was already assigned students.
       if (linkedFacultyId) {
-        await adminClient
-          .from('faculty_student_assignments')
-          .update({
-            faculty_user_id: createdUserId,
-            faculty_email: officialEmail,
-            updated_at: nowIso,
-          })
-          .eq('faculty_id', linkedFacultyId)
-          .catch(() => null);
+        try {
+          const { error: assignErr } = await adminClient
+            .from('faculty_student_assignments')
+            .update({
+              faculty_user_id: createdUserId,
+              faculty_email: officialEmail,
+              updated_at: nowIso,
+            })
+            .eq('faculty_id', linkedFacultyId);
+          if (assignErr) {
+            console.warn('Assignment backfill skipped:', assignErr.message);
+          }
+        } catch (assignEx) {
+          console.warn('Assignment backfill skipped:', assignEx instanceof Error ? assignEx.message : String(assignEx));
+        }
       }
 
       let resetDispatchNote: string | null = null;
@@ -741,6 +778,70 @@ Deno.serve(async (req: Request) => {
 
       if (profUpdErr) {
         return jsonResponse({ error: profUpdErr.message }, 500);
+      }
+
+      // Keep linked directory records synchronized on edit.
+      if (target.linked_faculty_id) {
+        try {
+          const { data: curFac } = await adminClient
+            .from('faculty')
+            .select('profile_data')
+            .eq('faculty_id', target.linked_faculty_id)
+            .maybeSingle();
+          if (curFac) {
+            await adminClient.from('faculty').update({
+              name: nextFullName,
+              email: nextEmail,
+              department: nextDepartment ?? 'YSAICDS',
+              designation: nextDesignation,
+              profile_data: {
+                ...(curFac.profile_data ?? {}),
+                email: nextEmail,
+                ...(nextMobile ? { mobile: nextMobile } : {}),
+                ...(nextQualification ? { qualification: nextQualification } : {}),
+                ...(nextFacultyType ? { faculty_type: nextFacultyType } : {}),
+                ...(nextSpecialization ? { specialization: nextSpecialization } : {}),
+              },
+              updated_at: new Date().toISOString(),
+            }).eq('faculty_id', target.linked_faculty_id);
+          }
+        } catch (syncErr) {
+          console.warn('Linked faculty sync skipped:', syncErr instanceof Error ? syncErr.message : String(syncErr));
+        }
+      } else if (target.linked_staff_id) {
+        try {
+          const { data: curStaff } = await adminClient
+            .from('staff')
+            .select('profile_data')
+            .eq('staff_id', target.linked_staff_id)
+            .maybeSingle();
+          if (curStaff) {
+            await adminClient.from('staff').update({
+              name: nextFullName,
+              email: nextEmail,
+              department: nextDepartment ?? 'YSAICDS',
+              designation: nextDesignation,
+              profile_data: {
+                ...(curStaff.profile_data ?? {}),
+                email: nextEmail,
+                ...(nextMobile ? { mobile: nextMobile } : {}),
+              },
+              updated_at: new Date().toISOString(),
+            }).eq('staff_id', target.linked_staff_id);
+          }
+        } catch (syncErr) {
+          console.warn('Linked staff sync skipped:', syncErr instanceof Error ? syncErr.message : String(syncErr));
+        }
+      } else if (target.linked_student_reg_no) {
+        try {
+          await adminClient.from('students').update({
+            email: nextEmail,
+            ...(nextMobile ? { mobile: nextMobile } : {}),
+            updated_at: new Date().toISOString(),
+          }).eq('reg_no', target.linked_student_reg_no);
+        } catch (syncErr) {
+          console.warn('Linked student sync skipped:', syncErr instanceof Error ? syncErr.message : String(syncErr));
+        }
       }
 
       await writeAuditLog(
@@ -981,6 +1082,6 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: `Unsupported action: ${action}` }, 400);
   } catch (err) {
     console.error('admin-user-management unexpected error:', err);
-    return jsonResponse({ error: err instanceof Error ? err.message : 'Unexpected server error.' }, 500);
+    return jsonResponse({ error: 'An unexpected server error occurred while managing the user account. Please try again.' }, 500);
   }
 });
