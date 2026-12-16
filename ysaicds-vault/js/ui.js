@@ -19,7 +19,8 @@ function loadScript(url) {
   });
 }
 import { Auth } from './auth.js?v=45';
-import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView } from './user-management.js?v=2';
+import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=2';
+import { buildAllFacultySummaries, computeFacultyStudentSummary, doesFacultyMatchSession } from './faculty-mapping.js?v=1';
 import { ExcelEngine, SCHEMAS } from './excel.js?v=21';
 import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=42';
 
@@ -2858,13 +2859,18 @@ export class UI {
       }
 
       case 'faculty': {
-        const faculty = await VaultDB.getAll('faculty');
+        const session = Auth.getCurrentSession();
+        const isFacultyRole = session?.role === 'faculty';
         return `
           <div class="panel animate-fade-in">
             <div class="panel-header">
               <div>
-                <h3 class="panel-title">Faculty Directory</h3>
-                <p class="text-muted" style="font-size: 0.85rem; margin-top: 0.25rem;">Monitor faculty credentials, specialization profiles, office mappings, and official archives.</p>
+                <h3 class="panel-title">${isFacultyRole ? 'My Faculty Profile & Assigned Students' : 'Faculty Directory'}</h3>
+                <p class="text-muted" style="font-size: 0.85rem; margin-top: 0.25rem;">
+                  ${isFacultyRole
+                    ? 'View your faculty profile, verified supervision counts, and authorized assigned students.'
+                    : 'Monitor faculty credentials, specialization profiles, verified student counts, and academic mappings.'}
+                </p>
               </div>
               <div class="flex gap-2">
                 ${Auth.hasPermission('edit_faculty') ? `
@@ -2885,7 +2891,7 @@ export class UI {
             <div class="flex justify-between align-center flex-wrap gap-2" style="background-color: var(--background); padding: 1rem; border-radius: var(--radius-md); margin-bottom: 1.5rem;">
               <div class="flex align-center gap-2 flex-wrap" style="flex: 1; min-width: 280px;">
                 <div style="position: relative; flex: 1; max-width: 300px;">
-                  <input type="text" id="faculty-search-input" class="form-control" placeholder="Search by name, spec, email..." style="padding-left: 2rem; font-size: 0.9rem;">
+                  <input type="text" id="faculty-search-input" class="form-control" placeholder="Search by name, ID, spec, email..." style="padding-left: 2rem; font-size: 0.9rem;">
                   <i class="fas fa-search" style="position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
                 </div>
                 
@@ -2905,7 +2911,7 @@ export class UI {
                 </div>
               </div>
               <div style="font-size: 0.85rem; color: var(--text-muted);" id="faculty-count-label">
-                Showing ${faculty.length} faculty members
+                Loading faculty directory...
               </div>
             </div>
 
@@ -8602,9 +8608,286 @@ export class UI {
 
       let currentMode = localStorage.getItem('vault_faculty_view_mode') || 'grid';
       let allFaculty = [];
+      let fullFacultyPool = [];
+      let allStudents = [];
+      let allAssignments = [];
+      let facultySummaries = new Map();
+
+      const getSummaryFor = (fac) => facultySummaries.get(fac.facultyId) || {
+        students: [],
+        explicitAssignments: [],
+        totalCount: 0,
+        phdCount: 0,
+        ugCount: 0,
+        pgCount: 0,
+        activeCount: 0,
+        inactiveCount: 0
+      };
+
+      const recomputeSummaries = () => {
+        facultySummaries = buildAllFacultySummaries(fullFacultyPool, allStudents, allAssignments);
+      };
+
+      const openAssignedStudentProfile = async (entry) => {
+        const st = entry?.student || await VaultDB.get('students', entry.regNo).catch(() => null);
+        if (!st) {
+          appController.showToast('Unable to open student profile.', 'danger');
+          return;
+        }
+        if (entry.category === 'PhD' || String(st.type || '').toUpperCase() === 'PHD') {
+          closeModal();
+          appController.selectedPhdRegNo = st.regNo;
+          appController.activePhdTab = 'profile';
+          appController.navigateTo('phd_profile_detail');
+          return;
+        }
+
+        const cat = entry.category || st.type || 'UG';
+        openModal(`Student Profile: ${escHtml(st.name)}`, `
+          <div class="flex-column gap-3" style="font-size:0.9rem;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; background:var(--background); padding:0.9rem; border-radius:var(--radius-md);">
+              <div><strong>Full Name:</strong><br>${escHtml(st.name)}</div>
+              <div><strong>Registration Number:</strong><br><span style="font-family:monospace; font-weight:700; color:var(--primary);">${escHtml(st.regNo)}</span></div>
+              <div><strong>Category:</strong><br><span class="badge badge-info">${escHtml(cat)}</span></div>
+              <div><strong>Programme / Course:</strong><br>${escHtml(st.programme || st.courseName || '-')}</div>
+              <div><strong>Semester / Batch:</strong><br>${escHtml([st.semester ? `Sem ${st.semester}` : '', st.batch || ''].filter(Boolean).join(' • ') || '-')}</div>
+              <div><strong>Status:</strong><br><span class="badge ${String(st.status || 'active').toLowerCase() === 'active' ? 'badge-success' : 'badge-danger'}">${escHtml(String(st.status || 'active').toUpperCase())}</span></div>
+              <div><strong>Email:</strong><br>${escHtml(st.email || '-')}</div>
+              <div><strong>Mobile:</strong><br>${escHtml(st.mobile || '-')}</div>
+              ${st.rollNo ? `<div><strong>Roll Number:</strong><br>${escHtml(st.rollNo)}</div>` : ''}
+              <div><strong>Faculty Assignment(s):</strong><br>${escHtml((entry.assignmentLabels || []).join(', ') || '-')}</div>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" class="btn btn-secondary" id="fac-stu-modal-close">Close</button>
+              <button type="button" class="btn btn-primary" id="fac-stu-open-dir">
+                <i class="fas fa-external-link-alt"></i> Open ${escHtml(cat)} Directory
+              </button>
+            </div>
+          </div>
+        `);
+        document.getElementById('fac-stu-modal-close').onclick = closeModal;
+        document.getElementById('fac-stu-open-dir').onclick = () => {
+          closeModal();
+          appController.navigateTo(cat === 'PG' ? 'pg_students' : 'ug_students');
+        };
+      };
+
+      const openFacultyProfileModal = async (facId) => {
+        const f = allFaculty.find(x => x.facultyId === facId) || await VaultDB.get('faculty', facId);
+        if (!f) return;
+
+        [allStudents, allAssignments] = await Promise.all([
+          VaultDB.getAll('students').catch(() => allStudents),
+          VaultDB.getFacultyStudentAssignments().catch(() => allAssignments)
+        ]);
+        recomputeSummaries();
+        const summary = getSummaryFor(f);
+
+        const modalHtml = `
+          <div class="flex-column gap-3">
+            <!-- Faculty Header -->
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; background:var(--background); padding:1rem; border-radius:var(--radius-md); border:1px solid var(--border);">
+              <div style="display:flex; align-items:center; gap:0.9rem;">
+                ${f.photo ? `
+                  <img src="${escHtml(f.photo)}" alt="${escHtml(f.name)}" style="width:64px; height:64px; border-radius:50%; object-fit:cover; border:2px solid var(--primary);">
+                ` : `
+                  <div class="user-avatar" style="width:64px; height:64px; font-size:1.4rem; border-radius:50%; background-color:var(--primary-light); color:var(--primary);">${escHtml(f.name.split(' ').map(n=>n[0]).join('').toUpperCase())}</div>
+                `}
+                <div>
+                  <h3 style="margin:0; font-size:1.15rem;">${escHtml(f.name)}</h3>
+                  <div class="flex gap-1 align-center flex-wrap" style="margin-top:0.3rem;">
+                    <span class="badge badge-secondary" style="font-family:monospace;">${escHtml(f.facultyId)}</span>
+                    <span class="badge badge-info">${escHtml(f.designation || 'Faculty')}</span>
+                    <span class="badge badge-success">${escHtml(f.faculty_type || f.department || 'YSAICDS')}</span>
+                    <span class="badge ${String(f.status || 'active').toLowerCase() === 'active' ? 'badge-success' : 'badge-danger'}">${escHtml(String(f.status || 'active').toUpperCase())}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="flex gap-2">
+                ${Auth.hasPermission('edit_faculty') ? `
+                  <button type="button" id="fp-open-assign-btn" class="btn btn-primary btn-sm">
+                    <i class="fas fa-user-graduate"></i> Manage Assignments
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+
+            <!-- Faculty Credentials Grid -->
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem; font-size:0.84rem; padding:0.75rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
+              <div><strong>Qualification:</strong><br>${escHtml(f.qualification || '-')}</div>
+              <div><strong>Specialization:</strong><br>${escHtml(f.specialization || '-')}</div>
+              <div><strong>Official Email:</strong><br>${escHtml(f.email || '-')}</div>
+              <div><strong>Mobile:</strong><br>${escHtml(f.mobile || '-')}</div>
+              <div><strong>Office Details:</strong><br>${escHtml(f.officeDetails || '-')}</div>
+              <div><strong>Joining Date:</strong><br>${escHtml(f.joiningDate || '-')}</div>
+            </div>
+
+            <!-- Students Under This Faculty Header + Summary Counters -->
+            <div style="border-top:2px solid var(--border); padding-top:0.9rem;">
+              <div class="flex justify-between align-center flex-wrap gap-2" style="margin-bottom:0.75rem;">
+                <div>
+                  <h4 style="margin:0; font-size:1.02rem; color:var(--primary);">
+                    <i class="fas fa-users"></i> Students Under This Faculty
+                  </h4>
+                  <div class="text-muted" style="font-size:0.78rem;">Verified automatically from PhD supervision, academic assignments, and mapping table (unique students).</div>
+                </div>
+                <div class="badge badge-primary" style="font-size:0.86rem; padding:0.4rem 0.75rem;">
+                  Total Students: ${summary.totalCount}
+                </div>
+              </div>
+
+              <div class="dashboard-grid" style="grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:0.65rem; margin-bottom:0.85rem;">
+                <div class="widget-card" style="padding:0.7rem;">
+                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">Total Unique</span><span class="widget-value" style="font-size:1.25rem;">${summary.totalCount}</span></div>
+                </div>
+                <div class="widget-card" style="padding:0.7rem;">
+                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">PhD Scholars</span><span class="widget-value" style="font-size:1.25rem;">${summary.phdCount}</span></div>
+                </div>
+                <div class="widget-card" style="padding:0.7rem;">
+                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">UG Students</span><span class="widget-value" style="font-size:1.25rem;">${summary.ugCount}</span></div>
+                </div>
+                <div class="widget-card" style="padding:0.7rem;">
+                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">PG Students</span><span class="widget-value" style="font-size:1.25rem;">${summary.pgCount}</span></div>
+                </div>
+              </div>
+
+              <!-- Search & Filter Controls -->
+              <div class="flex gap-2 flex-wrap align-center" style="background:var(--background); padding:0.7rem; border-radius:var(--radius-sm); margin-bottom:0.75rem;">
+                <div style="flex:2; min-width:190px; position:relative;">
+                  <input type="text" id="fp-stu-search" class="form-control" placeholder="Search by Student Name or Reg No..." style="padding-left:2rem; font-size:0.85rem;">
+                  <i class="fas fa-search" style="position:absolute; left:0.7rem; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
+                </div>
+                <select id="fp-stu-cat" class="form-control" style="flex:1; min-width:120px; padding-left:0.65rem; font-size:0.85rem;">
+                  <option value="">All Categories</option>
+                  <option value="PhD">PhD</option>
+                  <option value="PG">PG</option>
+                  <option value="UG">UG</option>
+                </select>
+                <select id="fp-stu-assign" class="form-control" style="flex:1; min-width:155px; padding-left:0.65rem; font-size:0.85rem;">
+                  <option value="">All Assignments</option>
+                  <option value="research_supervisor">Research Supervisor</option>
+                  <option value="co_supervisor">Co-Supervisor</option>
+                  <option value="academic_assignment">Academic Assignment</option>
+                </select>
+                <select id="fp-stu-status" class="form-control" style="flex:1; min-width:120px; padding-left:0.65rem; font-size:0.85rem;">
+                  <option value="">All Status</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive / Past</option>
+                </select>
+              </div>
+
+              <div class="table-container" style="max-height:340px; overflow-y:auto;">
+                <table class="data-table" style="font-size:0.84rem;">
+                  <thead>
+                    <tr>
+                      <th>Sr. No.</th>
+                      <th>Student Name</th>
+                      <th>Registration Number</th>
+                      <th>Category</th>
+                      <th>Programme</th>
+                      <th>Assignment</th>
+                      <th>Status</th>
+                      <th class="text-right">Profile</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fp-students-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+
+        openModal(`Faculty Profile: ${escHtml(f.name)}`, modalHtml);
+
+        const stuSearch = document.getElementById('fp-stu-search');
+        const stuCat = document.getElementById('fp-stu-cat');
+        const stuAssign = document.getElementById('fp-stu-assign');
+        const stuStatus = document.getElementById('fp-stu-status');
+        const stuTbody = document.getElementById('fp-students-tbody');
+
+        const renderFilteredStudents = () => {
+          const q = (stuSearch?.value || '').trim().toLowerCase();
+          const catVal = stuCat?.value || '';
+          const assignVal = stuAssign?.value || '';
+          const statusVal = stuStatus?.value || '';
+
+          const filtered = summary.students.filter(st => {
+            if (catVal && st.category !== catVal) return false;
+            if (assignVal && !st.assignmentTypes.includes(assignVal)) return false;
+            if (statusVal === 'active' && !st.isActive) return false;
+            if (statusVal === 'inactive' && st.isActive) return false;
+            if (q) {
+              const nameMatch = st.name.toLowerCase().includes(q);
+              const regMatch = st.regNo.toLowerCase().includes(q);
+              const progMatch = st.programme.toLowerCase().includes(q);
+              if (!nameMatch && !regMatch && !progMatch) return false;
+            }
+            return true;
+          });
+
+          if (!filtered.length) {
+            stuTbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted" style="padding:1.25rem;">${summary.totalCount === 0 ? 'No verified students currently assigned to this faculty member.' : 'No students match the selected search/filter criteria.'}</td></tr>`;
+            return;
+          }
+
+          stuTbody.innerHTML = filtered.map((st, idx) => `
+            <tr>
+              <td>${idx + 1}</td>
+              <td class="font-semibold">${escHtml(st.name)}</td>
+              <td style="font-family:monospace;">${escHtml(st.regNo)}</td>
+              <td><span class="badge ${st.category === 'PhD' ? 'badge-primary' : st.category === 'PG' ? 'badge-info' : 'badge-secondary'}">${escHtml(st.category)}</span></td>
+              <td>${escHtml(st.programme || '-')}</td>
+              <td>
+                <div class="flex gap-1 flex-wrap">
+                  ${st.assignmentLabels.map(lbl => `<span class="badge badge-info" style="font-size:0.72rem;">${escHtml(lbl)}</span>`).join('')}
+                </div>
+              </td>
+              <td>
+                <span class="badge ${st.isActive ? 'badge-success' : 'badge-danger'}" style="font-size:0.72rem;">
+                  ${escHtml(st.status.toUpperCase())}
+                </span>
+              </td>
+              <td class="text-right">
+                <button type="button" class="btn btn-secondary btn-sm fp-open-stu-btn" data-reg="${escHtml(st.regNo)}" title="Open Student Profile">
+                  <i class="fas fa-folder-open"></i> Open
+                </button>
+              </td>
+            </tr>
+          `).join('');
+
+          stuTbody.querySelectorAll('.fp-open-stu-btn').forEach(btn => {
+            btn.onclick = () => {
+              const reg = btn.getAttribute('data-reg');
+              const entry = summary.students.find(x => x.regNo === reg);
+              if (entry) openAssignedStudentProfile(entry);
+            };
+          });
+        };
+
+        renderFilteredStudents();
+        if (stuSearch) stuSearch.addEventListener('input', renderFilteredStudents);
+        if (stuCat) stuCat.addEventListener('change', renderFilteredStudents);
+        if (stuAssign) stuAssign.addEventListener('change', renderFilteredStudents);
+        if (stuStatus) stuStatus.addEventListener('change', renderFilteredStudents);
+
+        const assignBtn = document.getElementById('fp-open-assign-btn');
+        if (assignBtn) {
+          assignBtn.onclick = () => {
+            const trigger = container.querySelector(`.manage-faculty-assignments[data-id="${CSS.escape(f.facultyId)}"]`);
+            if (trigger) trigger.click();
+          };
+        }
+      };
 
       const bindActions = () => {
         if (!container) return;
+
+        container.querySelectorAll('.view-faculty-profile').forEach(btn => {
+          btn.onclick = () => {
+            const facId = btn.getAttribute('data-id');
+            if (facId) openFacultyProfileModal(facId);
+          };
+        });
 
         // Edit Faculty
         container.querySelectorAll('.edit-faculty-btn').forEach(btn => {
@@ -8929,6 +9212,10 @@ export class UI {
                     });
                     await VaultDB.addLog(session.username, session.name, 'FACULTY_STUDENT_ASSIGN', `Assigned ${studentRegNo} to ${f.name} (${typeLabels[assignmentType]})`);
                     appController.showToast('Student assigned to faculty successfully.', 'success');
+                    allStudents = await VaultDB.getAll('students').catch(() => allStudents);
+                    allAssignments = await VaultDB.getFacultyStudentAssignments().catch(() => allAssignments);
+                    recomputeSummaries();
+                    applyFilters();
                     await renderAssignmentsModal();
                   } catch (err) {
                     appController.showToast(err.message, 'danger');
@@ -8944,6 +9231,9 @@ export class UI {
                     await VaultDB.deleteFacultyStudentAssignment(id);
                     await VaultDB.addLog(session.username, session.name, 'FACULTY_STUDENT_UNASSIGN', `Removed student assignment ${id} from ${f.name}`);
                     appController.showToast('Assignment removed.', 'success');
+                    allAssignments = await VaultDB.getFacultyStudentAssignments().catch(() => allAssignments);
+                    recomputeSummaries();
+                    applyFilters();
                     await renderAssignmentsModal();
                   } catch (err) {
                     appController.showToast(err.message, 'danger');
@@ -8973,7 +9263,9 @@ export class UI {
           } else {
             container.innerHTML = `
               <div class="user-grid">
-                ${filteredList.map(f => `
+                ${filteredList.map(f => {
+                  const summary = getSummaryFor(f);
+                  return `
                   <div class="user-card animate-fade-in">
                     <div class="flex align-center gap-3">
                       ${f.photo ? `
@@ -8986,6 +9278,7 @@ export class UI {
                         <div class="flex gap-1 align-center flex-wrap" style="margin-top: 0.25rem;">
                           <span class="badge badge-info" style="font-size: 0.7rem; padding: 0.15rem 0.5rem;">${f.designation}</span>
                           <span class="badge badge-success" style="font-size: 0.7rem; padding: 0.15rem 0.5rem; background-color: var(--success); color: white;">${f.faculty_type || 'CSE'}</span>
+                          <span class="badge badge-primary" style="font-size: 0.7rem; padding: 0.15rem 0.5rem;">Students: ${summary.totalCount}</span>
                         </div>
                       </div>
                     </div>
@@ -8994,18 +9287,22 @@ export class UI {
                       <div><strong>Qualification:</strong> ${f.qualification || '-'}</div>
                       <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>Specialization:</strong> ${f.specialization || '-'}</div>
                       <div><strong>Office Details:</strong> ${f.officeDetails || '-'}</div>
-                      <div><strong>Email:</strong> ${f.email}</div>
+                      <div><strong>Email:</strong> ${f.email || '-'}</div>
                       <div><strong>Phone:</strong> ${f.mobile || '-'}</div>
                       <div><strong>Joining Date:</strong> ${f.joiningDate || '-'}</div>
+                      <div><strong>Total Students:</strong> <span class="font-bold" style="color:var(--primary);">${summary.totalCount}</span> ${summary.totalCount > 0 ? `<span class="text-muted" style="font-size:0.78rem;">(${[summary.phdCount ? `${summary.phdCount} PhD` : '', summary.ugCount ? `${summary.ugCount} UG` : '', summary.pgCount ? `${summary.pgCount} PG` : ''].filter(Boolean).join(', ')})</span>` : ''}</div>
                     </div>
                     <div class="flex justify-between align-center gap-1" style="margin-top: auto; border-top: 1px solid var(--border); padding-top: 0.75rem; flex-wrap: wrap;">
-                      <div class="flex gap-1">
+                      <div class="flex gap-1 flex-wrap">
+                        <button class="btn btn-primary btn-sm view-faculty-profile" data-id="${f.facultyId}" title="View Faculty Profile & Assigned Students">
+                          <i class="fas fa-id-badge"></i> Profile (${summary.totalCount})
+                        </button>
                         <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
                           <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
                         </button>
                         ${Auth.hasPermission('edit_faculty') ? `
                           <button class="btn btn-secondary btn-sm manage-faculty-assignments" data-id="${f.facultyId}" title="Map Assigned Students">
-                            <i class="fas fa-user-graduate"></i> Students
+                            <i class="fas fa-user-graduate"></i> Map
                           </button>
                         ` : ''}
                       </div>
@@ -9017,7 +9314,8 @@ export class UI {
                       ` : ''}
                     </div>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             `;
           }
@@ -9040,6 +9338,7 @@ export class UI {
                       <th>Designation</th>
                       <th>Qualification</th>
                       <th>Specialization</th>
+                      <th class="text-right">Total Students</th>
                       <th>Contact No.</th>
                       <th>Email</th>
                       <th>Date of Joining</th>
@@ -9047,7 +9346,7 @@ export class UI {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td colspan="10" class="text-center text-muted">No faculty profiles found.</td></tr>
+                    <tr><td colspan="11" class="text-center text-muted">No faculty profiles found.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -9064,6 +9363,7 @@ export class UI {
                       <th>Designation</th>
                       <th>Qualification</th>
                       <th>Specialization</th>
+                      <th class="text-right">Total Students</th>
                       <th>Contact No.</th>
                       <th>Email</th>
                       <th>Date of Joining</th>
@@ -9071,7 +9371,9 @@ export class UI {
                     </tr>
                   </thead>
                   <tbody>
-                    ${filteredList.map(f => `
+                    ${filteredList.map(f => {
+                      const summary = getSummaryFor(f);
+                      return `
                       <tr>
                         <td class="font-bold">${f.facultyId}</td>
                         <td>
@@ -9088,17 +9390,25 @@ export class UI {
                         <td><span class="badge badge-info" style="font-size:0.75rem;">${f.designation}</span></td>
                         <td>${f.qualification || '-'}</td>
                         <td>${f.specialization || '-'}</td>
+                        <td class="text-right">
+                          <button type="button" class="badge badge-primary view-faculty-profile" data-id="${f.facultyId}" style="border:none; cursor:pointer; font-size:0.8rem;" title="Click to view students under ${escHtml(f.name)}">
+                            ${summary.totalCount}
+                          </button>
+                        </td>
                         <td>${f.mobile || '-'}</td>
-                        <td style="font-size: 0.8rem;">${f.email}</td>
+                        <td style="font-size: 0.8rem;">${f.email || '-'}</td>
                         <td>${f.joiningDate || '-'}</td>
                         <td>
                           <div class="flex justify-end gap-1">
+                            <button class="btn btn-primary btn-sm view-faculty-profile" data-id="${f.facultyId}" title="View Faculty Profile & Students">
+                              <i class="fas fa-id-badge"></i> Profile
+                            </button>
                             <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
                               <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
                             </button>
                             ${Auth.hasPermission('edit_faculty') ? `
                               <button class="btn btn-secondary btn-sm manage-faculty-assignments" data-id="${f.facultyId}" title="Map Assigned Students">
-                                <i class="fas fa-user-graduate"></i> Students
+                                <i class="fas fa-user-graduate"></i> Map
                               </button>
                               <button class="btn btn-secondary btn-sm edit-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-edit"></i></button>
                               <button class="btn btn-danger btn-sm delete-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-trash-alt"></i></button>
@@ -9106,7 +9416,8 @@ export class UI {
                           </div>
                         </td>
                       </tr>
-                    `).join('')}
+                    `;
+                    }).join('')}
                   </tbody>
                 </table>
               </div>
@@ -9133,9 +9444,26 @@ export class UI {
         renderFacultyList(filtered);
       };
 
-      // Load data and initial render sorted by seniority
+      // Load faculty, students, and explicit mapping data in parallel, sorted by seniority
       (async () => {
-        allFaculty = await VaultDB.getAll('faculty');
+        const [loadedFaculty, loadedStudents, loadedAssignments] = await Promise.all([
+          VaultDB.getAll('faculty'),
+          VaultDB.getAll('students').catch(() => []),
+          VaultDB.getFacultyStudentAssignments().catch(() => [])
+        ]);
+
+        fullFacultyPool = loadedFaculty;
+        allStudents = loadedStudents;
+        allAssignments = loadedAssignments;
+
+        if (session?.role === 'faculty') {
+          allFaculty = loadedFaculty.filter(fac => doesFacultyMatchSession(fac, session, allAssignments));
+        } else {
+          allFaculty = loadedFaculty;
+        }
+
+        recomputeSummaries();
+
         for (const fac of allFaculty) {
           if (fac.photo && VaultStorage.isStorageRef(fac.photo)) {
             fac.photo = await VaultStorage.getSignedUrl(fac.photo).catch(() => '');

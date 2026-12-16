@@ -65,7 +65,8 @@ data class FacultyManagementUiState(
             fac.facultyId to FacultyStaffProcessor.summarizeFacultyStudents(
                 faculty = fac,
                 allAssignments = allAssignments,
-                students = students
+                students = students,
+                allFaculty = allFaculty
             )
         }
         val refreshedSelected = selectedFaculty?.let { current ->

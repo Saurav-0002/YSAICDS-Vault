@@ -1,6 +1,7 @@
 package edu.shoolini.ysaicds.vault.ui
 
 import androidx.compose.runtime.Composable
+import edu.shoolini.ysaicds.vault.core.model.FacultyMappedStudent
 import edu.shoolini.ysaicds.vault.core.model.StudentCategory
 import edu.shoolini.ysaicds.vault.core.model.UserSession
 import edu.shoolini.ysaicds.vault.feature.documents.DocumentRepositoryScreen
@@ -157,7 +158,8 @@ internal fun FacultyRoute(
     session: UserSession,
     uiState: FacultyManagementUiState,
     viewModel: FacultyManagementViewModel,
-    onUserInteraction: () -> Unit
+    onUserInteraction: () -> Unit,
+    onOpenStudentProfile: (FacultyMappedStudent) -> Unit = {}
 ) {
     FacultyManagementScreen(
         session = session,
@@ -217,7 +219,8 @@ internal fun FacultyRoute(
         onConfirmDeleteFaculty = { onUserInteraction(); viewModel.confirmDeleteFaculty(session) },
         onCancelDeleteFaculty = viewModel::cancelDeleteFaculty,
         onImportExcel = { fName, bytes -> onUserInteraction(); viewModel.importFromExcel(fName, bytes, session) },
-        onClearActionMessage = viewModel::clearActionMessage
+        onClearActionMessage = viewModel::clearActionMessage,
+        onOpenStudentProfile = onOpenStudentProfile
     )
 }
 

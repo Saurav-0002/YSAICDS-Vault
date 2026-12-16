@@ -164,6 +164,42 @@ class PhdManagementViewModel(
         }
     }
 
+    fun openScholarByRegNo(regNo: String, session: UserSession) {
+        val existing = _uiState.value.allScholars.firstOrNull {
+            it.regNo.trim().equals(regNo.trim(), ignoreCase = true)
+        }
+        if (existing != null) {
+            openScholarDetail(existing)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = it.allScholars.isEmpty(), errorMessage = null) }
+            when (val result = repository.getPhdScholars(session)) {
+                is PhdListResult.Success -> {
+                    val match = result.scholars.firstOrNull {
+                        it.regNo.trim().equals(regNo.trim(), ignoreCase = true)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            allScholars = result.scholars,
+                            facultyOptions = result.facultyOptions,
+                            selectedScholar = match,
+                            isLoading = false,
+                            isRefreshing = false,
+                            loadedForUserId = session.userId
+                        ).recompute()
+                    }
+                }
+                is PhdListResult.Unauthorized -> {
+                    _uiState.update { it.copy(isLoading = false, isUnauthorized = true, errorMessage = result.message) }
+                }
+                is PhdListResult.Error -> {
+                    _uiState.update { it.copy(isLoading = false, isNetworkError = result.isNetwork, errorMessage = result.message) }
+                }
+            }
+        }
+    }
+
     fun selectDetailTab(tab: PhdDetailTab) {
         _uiState.update { it.copy(selectedDetailTab = tab) }
     }

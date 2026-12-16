@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import edu.shoolini.ysaicds.vault.core.model.AssignmentType
 import edu.shoolini.ysaicds.vault.core.model.DirectoryStatus
 import edu.shoolini.ysaicds.vault.core.model.DirectoryStudentRef
+import edu.shoolini.ysaicds.vault.core.model.FacultyMappedStudent
 import edu.shoolini.ysaicds.vault.core.model.FacultyRecord
 import edu.shoolini.ysaicds.vault.core.model.FacultyStaffProcessor
 import edu.shoolini.ysaicds.vault.core.model.FacultyStudentAssignmentRecord
@@ -170,6 +171,7 @@ fun FacultyManagementScreen(
     onConfirmDeleteFaculty: () -> Unit,
     onCancelDeleteFaculty: () -> Unit,
     onClearActionMessage: () -> Unit,
+    onOpenStudentProfile: (FacultyMappedStudent) -> Unit = {},
     onImportExcel: (String, ByteArray) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -246,6 +248,7 @@ fun FacultyManagementScreen(
                 onDeleteAssignmentClick = onRequestDeleteAssignment,
                 onUploadDocClick = { showDocUploadPrompt = selected },
                 onOpenDocClick = onOpenDocument,
+                onOpenStudentProfile = onOpenStudentProfile,
                 onDeleteFacultyClick = { onRequestDeleteFaculty(selected) }
             )
         } else {
@@ -808,11 +811,17 @@ private fun FacultyMemberCard(
                     InfoChip(text = faculty.effectiveDepartment)
                 }
                 InfoChip(
-                    text = "PhD Scholars: ${summary.assignedPhdScholarsCount}",
-                    highlight = summary.assignedPhdScholarsCount > 0
+                    text = "Total Students: ${summary.totalUniqueStudentsCount}",
+                    highlight = summary.totalUniqueStudentsCount > 0
                 )
-                if (summary.totalExplicitAssignments > 0) {
-                    InfoChip(text = "Mapped: ${summary.totalExplicitAssignments}")
+                if (summary.assignedPhdScholarsCount > 0) {
+                    InfoChip(text = "PhD: ${summary.assignedPhdScholarsCount}")
+                }
+                if (summary.assignedUgStudentsCount > 0) {
+                    InfoChip(text = "UG: ${summary.assignedUgStudentsCount}")
+                }
+                if (summary.assignedPgStudentsCount > 0) {
+                    InfoChip(text = "PG: ${summary.assignedPgStudentsCount}")
                 }
             }
 
@@ -861,7 +870,7 @@ private fun FacultyMemberCard(
                     ) {
                         Icon(Icons.Outlined.School, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (canEditFaculty) "Map Students" else "Students (${summary.totalExplicitAssignments})")
+                        Text(if (canEditFaculty) "Map Students" else "Students (${summary.totalUniqueStudentsCount})")
                     }
                 }
                 if (canEditFaculty) {
@@ -903,6 +912,7 @@ private fun FacultyDetailView(
     onDeleteAssignmentClick: (FacultyStudentAssignmentRecord) -> Unit,
     onUploadDocClick: () -> Unit,
     onOpenDocClick: (String, String) -> Unit,
+    onOpenStudentProfile: (FacultyMappedStudent) -> Unit,
     onDeleteFacultyClick: () -> Unit
 ) {
     val studentsByRegNo = remember(allStudents) {
@@ -1017,7 +1027,7 @@ private fun FacultyDetailView(
                             }
                         }
                     }
-                    InfoChip("PhD Scholars: ${summary.assignedPhdScholarsCount}", highlight = true)
+                    InfoChip("Total Students: ${summary.totalUniqueStudentsCount}", highlight = summary.totalUniqueStudentsCount > 0)
                 }
             }
         }
@@ -1041,7 +1051,7 @@ private fun FacultyDetailView(
         TabRow(selectedTabIndex = activeTab.ordinal) {
             FacultyDetailTab.entries.forEach { tab ->
                 val countSuffix = when (tab) {
-                    FacultyDetailTab.ASSIGNMENTS -> " (${summary.totalExplicitAssignments})"
+                    FacultyDetailTab.ASSIGNMENTS -> " (${summary.totalUniqueStudentsCount})"
                     FacultyDetailTab.DOCUMENTS -> " (${faculty.documents.size})"
                     FacultyDetailTab.PROFILE -> ""
                 }
@@ -1082,6 +1092,14 @@ private fun FacultyDetailView(
                         DirectoryKeyValue("Status", faculty.status.displayLabel)
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                StudentsUnderFacultyCard(
+                    faculty = faculty,
+                    summary = summary,
+                    onOpenStudentProfile = onOpenStudentProfile
+                )
             }
 
             FacultyDetailTab.ASSIGNMENTS -> {
@@ -1118,10 +1136,13 @@ private fun FacultyDetailView(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                InfoChip("Research Supervisor: ${summary.researchSupervisorAssignments.size}", highlight = true)
+                                InfoChip("Total Unique Students: ${summary.totalUniqueStudentsCount}", highlight = true)
+                                InfoChip("PhD: ${summary.assignedPhdScholarsCount}", highlight = summary.assignedPhdScholarsCount > 0)
+                                InfoChip("UG: ${summary.assignedUgStudentsCount}")
+                                InfoChip("PG: ${summary.assignedPgStudentsCount}")
+                                InfoChip("Research Supervisor: ${summary.researchSupervisorAssignments.size}")
                                 InfoChip("Co-Supervisor: ${summary.coSupervisorAssignments.size}")
                                 InfoChip("Academic Assignment: ${summary.academicAssignments.size}")
-                                InfoChip("Assigned PhD Scholars: ${summary.assignedPhdScholarsCount}", highlight = true)
                             }
                         }
                     }
@@ -1224,6 +1245,216 @@ private fun FacultyDetailView(
                     onUploadClick = onUploadDocClick,
                     onOpenDocument = onOpenDocClick
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudentsUnderFacultyCard(
+    faculty: FacultyRecord,
+    summary: FacultyStudentSummary,
+    onOpenStudentProfile: (FacultyMappedStudent) -> Unit
+) {
+    var studentSearch by remember(faculty.facultyId) { mutableStateOf("") }
+    var categoryFilter by remember(faculty.facultyId) { mutableStateOf("ALL") }
+    var assignmentFilter by remember(faculty.facultyId) { mutableStateOf<AssignmentType?>(null) }
+    var statusFilter by remember(faculty.facultyId) { mutableStateOf("ALL") }
+
+    val filteredStudents = remember(
+        summary.mappedStudents,
+        studentSearch,
+        categoryFilter,
+        assignmentFilter,
+        statusFilter
+    ) {
+        val q = studentSearch.trim().lowercase()
+        summary.mappedStudents.filter { item ->
+            val matchesCat = categoryFilter == "ALL" || item.category.equals(categoryFilter, ignoreCase = true)
+            val matchesAssign = assignmentFilter == null || item.assignmentTypes.contains(assignmentFilter)
+            val matchesStatus = when (statusFilter) {
+                "ACTIVE" -> item.isActive
+                "INACTIVE" -> !item.isActive
+                else -> true
+            }
+            val matchesQuery = q.isEmpty() ||
+                item.name.lowercase().contains(q) ||
+                item.regNo.lowercase().contains(q) ||
+                item.programme.lowercase().contains(q)
+            matchesCat && matchesAssign && matchesStatus && matchesQuery
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Students Under This Faculty",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Verified automatically from supervision and academic mapping records",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                InfoChip(
+                    text = "Total: ${summary.totalUniqueStudentsCount}",
+                    highlight = summary.totalUniqueStudentsCount > 0
+                )
+            }
+
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InfoChip("PhD: ${summary.assignedPhdScholarsCount}", highlight = summary.assignedPhdScholarsCount > 0)
+                InfoChip("UG: ${summary.assignedUgStudentsCount}")
+                InfoChip("PG: ${summary.assignedPgStudentsCount}")
+            }
+
+            OutlinedTextField(
+                value = studentSearch,
+                onValueChange = { studentSearch = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (studentSearch.isNotEmpty()) {
+                        IconButton(onClick = { studentSearch = "" }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                placeholder = { Text("Search student name or Registration No...") }
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("ALL" to "All Types", "PhD" to "PhD", "PG" to "PG", "UG" to "UG").forEach { (key, label) ->
+                    FilterChip(
+                        selected = categoryFilter == key,
+                        onClick = { categoryFilter = key },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = assignmentFilter == null,
+                    onClick = { assignmentFilter = null },
+                    label = { Text("All Roles") }
+                )
+                AssignmentType.entries.forEach { roleType ->
+                    FilterChip(
+                        selected = assignmentFilter == roleType,
+                        onClick = { assignmentFilter = if (assignmentFilter == roleType) null else roleType },
+                        label = { Text(roleType.displayLabel) }
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("ALL" to "All Status", "ACTIVE" to "Active", "INACTIVE" to "Inactive").forEach { (key, label) ->
+                    FilterChip(
+                        selected = statusFilter == key,
+                        onClick = { statusFilter = key },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            if (filteredStudents.isEmpty()) {
+                Text(
+                    text = if (summary.totalUniqueStudentsCount == 0) {
+                        "No verified students currently mapped to ${faculty.name}."
+                    } else {
+                        "No students match the selected search or filter criteria."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            } else {
+                filteredStudents.forEachIndexed { idx, item ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenStudentProfile(item) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. ${item.name}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (item.isActive) StatusSuccessBgLight else StatusDangerBgLight
+                                ) {
+                                    Text(
+                                        text = item.status.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (item.isActive) StatusSuccessLight else StatusDangerLight,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Reg No: ${item.regNo} • ${item.category} • ${item.programme}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VaultTealDark
+                            )
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                item.assignmentTypes.forEach { t ->
+                                    InfoChip(text = t.displayLabel, highlight = t == AssignmentType.RESEARCH_SUPERVISOR)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -186,6 +186,49 @@ class StudentManagementViewModel(
         _uiState.update { it.copy(selectedStudent = student, mutationError = null) }
     }
 
+    fun openStudentByRegNo(category: StudentCategory, regNo: String, session: UserSession) {
+        val existing = _uiState.value.allStudents.firstOrNull {
+            it.regNo.trim().equals(regNo.trim(), ignoreCase = true)
+        }
+        if (existing != null && _uiState.value.activeCategory == category) {
+            openStudentDetail(existing)
+            return
+        }
+        val cacheKey = "${session.userId}:${category.wireValue}"
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    activeCategory = category,
+                    isLoading = it.allStudents.isEmpty() || it.activeCategory != category,
+                    errorMessage = null
+                )
+            }
+            when (val result = repository.getStudents(category, session)) {
+                is StudentListResult.Success -> {
+                    val match = result.students.firstOrNull {
+                        it.regNo.trim().equals(regNo.trim(), ignoreCase = true)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            activeCategory = category,
+                            allStudents = result.students,
+                            selectedStudent = match,
+                            isLoading = false,
+                            isRefreshing = false,
+                            loadedCategoryForUser = cacheKey
+                        ).recompute()
+                    }
+                }
+                is StudentListResult.Unauthorized -> {
+                    _uiState.update { it.copy(isLoading = false, isUnauthorized = true, errorMessage = result.message) }
+                }
+                is StudentListResult.Error -> {
+                    _uiState.update { it.copy(isLoading = false, isNetworkError = result.isNetwork, errorMessage = result.message) }
+                }
+            }
+        }
+    }
+
     fun closeStudentDetail() {
         _uiState.update { it.copy(selectedStudent = null) }
     }

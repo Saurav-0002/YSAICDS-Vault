@@ -534,7 +534,23 @@ fun VaultMainShell(
                             session = session,
                             uiState = facultyState,
                             viewModel = facultyViewModel,
-                            onUserInteraction = onUserInteraction
+                            onUserInteraction = onUserInteraction,
+                            onOpenStudentProfile = { mapped ->
+                                when (mapped.category) {
+                                    "PhD" -> {
+                                        phdViewModel.openScholarByRegNo(mapped.regNo, session)
+                                        navigateTo(VaultDestination.PHD_SCHOLARS)
+                                    }
+                                    "PG" -> {
+                                        studentViewModel.openStudentByRegNo(StudentCategory.PG, mapped.regNo, session)
+                                        navigateTo(VaultDestination.PG_STUDENTS)
+                                    }
+                                    else -> {
+                                        studentViewModel.openStudentByRegNo(StudentCategory.UG, mapped.regNo, session)
+                                        navigateTo(VaultDestination.UG_STUDENTS)
+                                    }
+                                }
+                            }
                         )
                     }
 

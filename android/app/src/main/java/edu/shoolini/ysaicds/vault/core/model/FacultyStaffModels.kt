@@ -168,23 +168,56 @@ data class DirectoryStudentRef(
     val batch: String = "",
     val status: String = "active",
     val supervisor: String = "",
-    val coSupervisor: String = ""
+    val coSupervisor: String = "",
+    val supervisorId: String = "",
+    val coSupervisorId: String = "",
+    val academicFacultyId: String = ""
 ) {
+    val normalizedCategory: String
+        get() {
+            val raw = studentType.trim().uppercase()
+            if (raw == "PHD" || raw == "PH.D" || raw == "PH.D.") return "PhD"
+            if (raw == "PG") return "PG"
+            if (raw == "UG") return "UG"
+            val prog = programme.trim().lowercase()
+            if (prog.contains("ph.d") || prog.contains("phd")) return "PhD"
+            if (prog.startsWith("m.") || prog.contains("mca") || prog.contains("mba") || prog.contains("m.tech") || prog.contains("m.sc")) {
+                return "PG"
+            }
+            return raw.ifEmpty { "UG" }
+        }
+
     val isPhd: Boolean
-        get() = studentType.trim().equals("PhD", ignoreCase = true)
+        get() = normalizedCategory == "PhD"
 
     val isPresentPhd: Boolean
         get() = isPhd && PhdScholarStatus.fromWire(status).isPresent
+
+    val isActiveStatus: Boolean
+        get() = status.trim().equals("active", ignoreCase = true)
 
     companion object {
         fun fromStudentDto(dto: StudentRowDto): DirectoryStudentRef {
             val pd = dto.profileData
             val resolvedType = dto.studentType?.takeIf { it.isNotBlank() }
                 ?: pd["type"]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }.orEmpty()
+            val resolvedProg = dto.programme?.takeIf { it.isNotBlank() }
+                ?: (pd["courseName"] ?: pd["programme"] ?: pd["course"])?.let {
+                    runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+                }.orEmpty()
             val sup = (pd["racSupervisor"] ?: pd["supervisor"])?.let {
                 runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
             }.orEmpty()
             val coSup = pd["coSupervisor"]?.let {
+                runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+            }.orEmpty()
+            val supId = pd["supervisorId"]?.let {
+                runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+            }.orEmpty()
+            val coSupId = pd["coSupervisorId"]?.let {
+                runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+            }.orEmpty()
+            val acadId = (pd["facultyId"] ?: pd["academicAdvisorId"])?.let {
                 runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
             }.orEmpty()
             return DirectoryStudentRef(
@@ -193,11 +226,14 @@ data class DirectoryStudentRef(
                     pd["name"]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }.orEmpty()
                 },
                 studentType = resolvedType,
-                programme = dto.programme.orEmpty(),
+                programme = resolvedProg,
                 batch = dto.batch.orEmpty(),
                 status = dto.status,
                 supervisor = sup,
-                coSupervisor = coSup
+                coSupervisor = coSup,
+                supervisorId = supId,
+                coSupervisorId = coSupId,
+                academicFacultyId = acadId
             )
         }
     }
@@ -395,14 +431,34 @@ data class StaffRecord(
 }
 
 /**
- * Aggregated student & PhD supervision counts per faculty member.
+ * Unique student assigned to a faculty member, aggregating all verified assignment types without duplicates.
+ */
+data class FacultyMappedStudent(
+    val student: DirectoryStudentRef,
+    val regNo: String,
+    val name: String,
+    val category: String,
+    val programme: String,
+    val status: String,
+    val isActive: Boolean,
+    val assignmentTypes: List<AssignmentType>
+)
+
+/**
+ * Aggregated unique student & UG/PG/PhD counts per faculty member.
  */
 data class FacultyStudentSummary(
     val researchSupervisorAssignments: List<FacultyStudentAssignmentRecord> = emptyList(),
     val coSupervisorAssignments: List<FacultyStudentAssignmentRecord> = emptyList(),
     val academicAssignments: List<FacultyStudentAssignmentRecord> = emptyList(),
-    val assignedPhdScholarsCount: Int = 0
+    val mappedStudents: List<FacultyMappedStudent> = emptyList(),
+    val assignedPhdScholarsCount: Int = 0,
+    val assignedUgStudentsCount: Int = 0,
+    val assignedPgStudentsCount: Int = 0
 ) {
+    val totalUniqueStudentsCount: Int
+        get() = mappedStudents.size
+
     val totalExplicitAssignments: Int
         get() = researchSupervisorAssignments.size +
             coSupervisorAssignments.size +
@@ -536,45 +592,118 @@ object FacultyStaffProcessor {
     }
 
     /**
-     * Combines explicit `faculty_student_assignments` with PhD scholar supervisor mappings
-     * (without double-counting the same student `reg_no`) so each faculty card displays an accurate PhD Scholar count.
+     * Combines explicit `faculty_student_assignments` with verified student ID / PhD scholar supervisor mappings
+     * (matching unambiguously by verified ID, email, or unique canonical full name and deduplicating per `reg_no`)
+     * so every faculty member displays accurate Total, PhD, UG, and PG counts and deduplicated student lists.
      */
     fun summarizeFacultyStudents(
         faculty: FacultyRecord,
         allAssignments: List<FacultyStudentAssignmentRecord>,
-        students: List<DirectoryStudentRef>
+        students: List<DirectoryStudentRef>,
+        allFaculty: List<FacultyRecord> = emptyList()
     ): FacultyStudentSummary {
+        val facIdLower = faculty.facultyId.trim().lowercase()
+        val facEmailLower = faculty.email.trim().lowercase()
         val facAssignments = assignmentsForFaculty(faculty, allAssignments)
         val studentsByRegNo = students.associateBy { it.regNo.trim().lowercase() }
+
+        val canonicalCounts = mutableMapOf<String, Int>()
+        val sourcePool = if (allFaculty.isEmpty()) listOf(faculty) else allFaculty
+        sourcePool.forEach { fac ->
+            val canon = normalizePersonNameForMatch(fac.name)
+            if (canon.isNotEmpty()) {
+                canonicalCounts[canon] = (canonicalCounts[canon] ?: 0) + 1
+            }
+        }
+        val normalizedFacName = normalizePersonNameForMatch(faculty.name)
+        val isUniqueFacName = normalizedFacName.isNotEmpty() && (canonicalCounts[normalizedFacName] == 1)
 
         val resSup = facAssignments.filter { it.assignmentType == AssignmentType.RESEARCH_SUPERVISOR }
         val coSup = facAssignments.filter { it.assignmentType == AssignmentType.CO_SUPERVISOR }
         val acad = facAssignments.filter { it.assignmentType == AssignmentType.ACADEMIC_ASSIGNMENT }
 
-        val phdRegNos = mutableSetOf<String>()
-        facAssignments.forEach { a ->
-            val st = studentsByRegNo[a.studentRegNo.trim().lowercase()]
-            if (st?.isPhd == true) {
-                phdRegNos.add(st.regNo.trim().lowercase())
-            }
+        val typesByReg = linkedMapOf<String, MutableSet<AssignmentType>>()
+        val resolvedStudentByReg = mutableMapOf<String, DirectoryStudentRef>()
+
+        fun addMapping(student: DirectoryStudentRef, type: AssignmentType) {
+            val key = student.regNo.trim().lowercase()
+            if (key.isEmpty()) return
+            resolvedStudentByReg.putIfAbsent(key, student)
+            typesByReg.getOrPut(key) { linkedSetOf() }.add(type)
         }
 
-        val normalizedFacName = normalizePersonNameForMatch(faculty.name)
-        if (normalizedFacName.isNotEmpty()) {
-            students.filter { it.isPhd }.forEach { phd ->
-                val supMatch = normalizePersonNameForMatch(phd.supervisor) == normalizedFacName
-                val coMatch = normalizePersonNameForMatch(phd.coSupervisor) == normalizedFacName
-                if (supMatch || coMatch) {
-                    phdRegNos.add(phd.regNo.trim().lowercase())
+        facAssignments.forEach { a ->
+            val key = a.studentRegNo.trim().lowercase()
+            val st = studentsByRegNo[key] ?: DirectoryStudentRef(
+                regNo = a.studentRegNo.trim(),
+                name = a.studentRegNo.trim(),
+                studentType = "UG"
+            )
+            addMapping(st, a.assignmentType)
+        }
+
+        students.forEach { st ->
+            val matchedSupById = facIdLower.isNotEmpty() && st.supervisorId.trim().equals(facIdLower, ignoreCase = true)
+            val matchedCoById = facIdLower.isNotEmpty() && st.coSupervisorId.trim().equals(facIdLower, ignoreCase = true)
+            val matchedAcadById = facIdLower.isNotEmpty() && st.academicFacultyId.trim().equals(facIdLower, ignoreCase = true)
+
+            var matchedSup = matchedSupById
+            var matchedCoSup = matchedCoById
+
+            if (st.isPhd) {
+                val supRaw = st.supervisor.trim()
+                if (!matchedSup && supRaw.isNotEmpty()) {
+                    matchedSup = (facIdLower.isNotEmpty() && supRaw.equals(facIdLower, ignoreCase = true)) ||
+                        (facEmailLower.isNotEmpty() && supRaw.equals(facEmailLower, ignoreCase = true)) ||
+                        (isUniqueFacName && normalizePersonNameForMatch(supRaw) == normalizedFacName)
+                }
+
+                val coRaw = st.coSupervisor.trim()
+                if (!matchedCoSup && coRaw.isNotEmpty()) {
+                    matchedCoSup = (facIdLower.isNotEmpty() && coRaw.equals(facIdLower, ignoreCase = true)) ||
+                        (facEmailLower.isNotEmpty() && coRaw.equals(facEmailLower, ignoreCase = true)) ||
+                        (isUniqueFacName && normalizePersonNameForMatch(coRaw) == normalizedFacName)
                 }
             }
+
+            if (matchedSup) addMapping(st, AssignmentType.RESEARCH_SUPERVISOR)
+            if (matchedCoSup) addMapping(st, AssignmentType.CO_SUPERVISOR)
+            if (matchedAcadById) addMapping(st, AssignmentType.ACADEMIC_ASSIGNMENT)
         }
+
+        val typeWeight = mapOf(
+            AssignmentType.RESEARCH_SUPERVISOR to 1,
+            AssignmentType.CO_SUPERVISOR to 2,
+            AssignmentType.ACADEMIC_ASSIGNMENT to 3
+        )
+        val catWeight = mapOf("PhD" to 1, "PG" to 2, "UG" to 3)
+
+        val mappedStudents = resolvedStudentByReg.entries.map { (regKey, st) ->
+            val types = typesByReg[regKey].orEmpty().sortedBy { typeWeight[it] ?: 9 }
+            val cat = st.normalizedCategory
+            FacultyMappedStudent(
+                student = st,
+                regNo = st.regNo,
+                name = st.name.ifBlank { st.regNo },
+                category = cat,
+                programme = st.programme.ifBlank { cat },
+                status = st.status.ifBlank { "active" },
+                isActive = st.isActiveStatus,
+                assignmentTypes = types
+            )
+        }.sortedWith(
+            compareBy<FacultyMappedStudent> { catWeight[it.category] ?: 9 }
+                .thenBy { it.name.lowercase() }
+        )
 
         return FacultyStudentSummary(
             researchSupervisorAssignments = resSup,
             coSupervisorAssignments = coSup,
             academicAssignments = acad,
-            assignedPhdScholarsCount = phdRegNos.size
+            mappedStudents = mappedStudents,
+            assignedPhdScholarsCount = mappedStudents.count { it.category == "PhD" },
+            assignedUgStudentsCount = mappedStudents.count { it.category == "UG" },
+            assignedPgStudentsCount = mappedStudents.count { it.category == "PG" }
         )
     }
 
@@ -585,7 +714,7 @@ object FacultyStaffProcessor {
     fun normalizePersonNameForMatch(rawName: String?): String {
         val cleaned = rawName.orEmpty()
             .lowercase()
-            .replace(Regex("\\b(prof|professor|dr|mr|mrs|ms|er)\\.?\\b"), " ")
+            .replace(Regex("\\b(prof|professor|dr|mr|mrs|ms|er|hod|hos)\\.?\\b"), " ")
             .replace(Regex("[().]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -593,6 +722,12 @@ object FacultyStaffProcessor {
     }
 
     fun matchesFacultyOwner(faculty: FacultyRecord, session: UserSession, assignments: List<FacultyStudentAssignmentRecord>): Boolean {
+        val facId = faculty.facultyId.trim()
+        val linkedId = session.linkedFacultyId.trim().ifEmpty { session.employeeId.trim() }
+        if (facId.isNotEmpty() && linkedId.isNotEmpty() && facId.equals(linkedId, ignoreCase = true)) {
+            return true
+        }
+
         val sessionEmail = session.email.trim().lowercase()
         val facEmail = faculty.email.trim().lowercase()
         if (sessionEmail.isNotEmpty() && facEmail == sessionEmail) return true

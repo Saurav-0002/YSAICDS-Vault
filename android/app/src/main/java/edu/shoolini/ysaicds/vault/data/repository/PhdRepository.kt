@@ -591,25 +591,46 @@ class SupabasePhdRepository(
             val allFaculty = supabase.from("faculty").select().decodeList<FacultyRowDto>()
             if (allFaculty.isEmpty()) return
 
-            fun matchFaculty(rawName: String): FacultyRowDto? {
-                val target = FacultyStaffProcessor.normalizePersonNameForMatch(rawName)
-                if (target.isEmpty()) return null
-                return allFaculty.firstOrNull { f ->
-                    FacultyStaffProcessor.normalizePersonNameForMatch(f.name) == target ||
-                        (!f.email.isNullOrBlank() && f.email.trim().equals(rawName.trim(), ignoreCase = true))
+            val canonicalCounts = mutableMapOf<String, Int>()
+            allFaculty.forEach { f ->
+                val canon = FacultyStaffProcessor.normalizePersonNameForMatch(f.name)
+                if (canon.isNotEmpty()) canonicalCounts[canon] = (canonicalCounts[canon] ?: 0) + 1
+            }
+
+            fun matchFaculty(rawNameOrId: String): FacultyRowDto? {
+                val raw = rawNameOrId.trim()
+                if (raw.isEmpty()) return null
+                allFaculty.firstOrNull { it.facultyId.equals(raw, ignoreCase = true) }?.let { return it }
+                if (raw.contains("@")) {
+                    allFaculty.firstOrNull { !it.email.isNullOrBlank() && it.email.trim().equals(raw, ignoreCase = true) }?.let { return it }
                 }
+                val target = FacultyStaffProcessor.normalizePersonNameForMatch(raw)
+                if (target.isEmpty() || canonicalCounts[target] != 1) return null
+                return allFaculty.firstOrNull { FacultyStaffProcessor.normalizePersonNameForMatch(it.name) == target }
             }
 
             val existing = supabase.from("faculty_student_assignments")
                 .select { filter { eq("student_reg_no", scholar.regNo) } }
                 .decodeList<FacultyStudentAssignmentDto>()
 
-            suspend fun upsertAssignment(fac: FacultyRowDto?, type: AssignmentType, note: String) {
-                if (fac == null) return
-                val alreadyExists = existing.any {
-                    it.assignmentType.equals(type.wireValue, ignoreCase = true) &&
-                        it.facultyId.equals(fac.facultyId, ignoreCase = true)
+            suspend fun syncAssignment(fac: FacultyRowDto?, type: AssignmentType, note: String) {
+                val sameRoleRows = existing.filter { it.assignmentType.equals(type.wireValue, ignoreCase = true) }
+                if (fac == null) {
+                    sameRoleRows.filter { it.notes.startsWith("Synced from ") }.forEach { stale ->
+                        supabase.from("faculty_student_assignments").delete {
+                            filter { eq("id", stale.id) }
+                        }
+                    }
+                    return
                 }
+
+                sameRoleRows.filter { !it.facultyId.equals(fac.facultyId, ignoreCase = true) }.forEach { stale ->
+                    supabase.from("faculty_student_assignments").delete {
+                        filter { eq("id", stale.id) }
+                    }
+                }
+
+                val alreadyExists = sameRoleRows.any { it.facultyId.equals(fac.facultyId, ignoreCase = true) }
                 if (!alreadyExists) {
                     supabase.from("faculty_student_assignments").insert(
                         FacultyStudentAssignmentInsertPayload(
@@ -624,8 +645,8 @@ class SupabasePhdRepository(
                 }
             }
 
-            upsertAssignment(matchFaculty(scholar.effectiveSupervisor), AssignmentType.RESEARCH_SUPERVISOR, "Synced from PhD supervisor")
-            upsertAssignment(matchFaculty(scholar.coSupervisor), AssignmentType.CO_SUPERVISOR, "Synced from PhD co-supervisor")
+            syncAssignment(matchFaculty(scholar.effectiveSupervisor), AssignmentType.RESEARCH_SUPERVISOR, "Synced from PhD supervisor")
+            syncAssignment(matchFaculty(scholar.coSupervisor), AssignmentType.CO_SUPERVISOR, "Synced from PhD co-supervisor")
         }
     }
 

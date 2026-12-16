@@ -1069,37 +1069,66 @@ export class VaultDB {
     const allFaculty = await this.getAll('faculty').catch(() => []);
     if (!allFaculty.length) return;
 
-    const matchFaculty = (rawName) => {
-      const target = normalizePersonNameForMatch(rawName);
-      if (!target) return null;
-      return allFaculty.find(f => {
-        const fn = normalizePersonNameForMatch(f.name);
-        return fn === target || (f.email && f.email.toLowerCase() === String(rawName || '').trim().toLowerCase());
-      }) || null;
+    const canonicalCounts = new Map();
+    for (const f of allFaculty) {
+      const c = normalizePersonNameForMatch(f.name);
+      if (c) canonicalCounts.set(c, (canonicalCounts.get(c) || 0) + 1);
+    }
+
+    const matchFaculty = (rawIdOrName, explicitId = '') => {
+      const cleanExplicitId = String(explicitId || '').trim().toLowerCase();
+      if (cleanExplicitId) {
+        const byExplicit = allFaculty.find(f => String(f.facultyId || '').trim().toLowerCase() === cleanExplicitId);
+        if (byExplicit) return byExplicit;
+      }
+      const raw = String(rawIdOrName || '').trim();
+      if (!raw) return null;
+      const lower = raw.toLowerCase();
+      const byId = allFaculty.find(f => String(f.facultyId || '').trim().toLowerCase() === lower);
+      if (byId) return byId;
+      if (raw.includes('@')) {
+        const byEmail = allFaculty.find(f => f.email && f.email.trim().toLowerCase() === lower);
+        if (byEmail) return byEmail;
+      }
+      const target = normalizePersonNameForMatch(raw);
+      if (!target || canonicalCounts.get(target) !== 1) return null;
+      return allFaculty.find(f => normalizePersonNameForMatch(f.name) === target) || null;
+    };
+
+    const existingList = await this.getFacultyStudentAssignments(student.regNo).catch(() => []);
+
+    const syncRoleAssignment = async (matchedFac, assignmentType, note) => {
+      const sameRoleRows = existingList.filter(a => a.assignmentType === assignmentType);
+      if (matchedFac) {
+        const matchedIdLower = String(matchedFac.facultyId || '').trim().toLowerCase();
+        for (const stale of sameRoleRows) {
+          if (String(stale.facultyId || '').trim().toLowerCase() !== matchedIdLower) {
+            await this.deleteFacultyStudentAssignment(stale.id).catch(() => null);
+          }
+        }
+        await this.saveFacultyStudentAssignment({
+          studentRegNo: student.regNo,
+          facultyId: matchedFac.facultyId,
+          facultyEmail: matchedFac.email || '',
+          assignmentType,
+          notes: note
+        });
+      } else {
+        // Supervisor or co-supervisor cleared on student profile: remove auto-synced stale links only
+        for (const stale of sameRoleRows) {
+          if (String(stale.notes || '').startsWith('Synced from ')) {
+            await this.deleteFacultyStudentAssignment(stale.id).catch(() => null);
+          }
+        }
+      }
     };
 
     const supName = student.racSupervisor || student.supervisor || '';
-    const supFac = matchFaculty(supName);
-    if (supFac) {
-      await this.saveFacultyStudentAssignment({
-        studentRegNo: student.regNo,
-        facultyId: supFac.facultyId,
-        facultyEmail: supFac.email || '',
-        assignmentType: 'research_supervisor',
-        notes: 'Synced from student supervisor record'
-      });
-    }
+    const supFac = matchFaculty(supName, student.supervisorId || '');
+    await syncRoleAssignment(supFac, 'research_supervisor', 'Synced from student supervisor record');
 
-    const coSupFac = matchFaculty(student.coSupervisor || '');
-    if (coSupFac) {
-      await this.saveFacultyStudentAssignment({
-        studentRegNo: student.regNo,
-        facultyId: coSupFac.facultyId,
-        facultyEmail: coSupFac.email || '',
-        assignmentType: 'co_supervisor',
-        notes: 'Synced from student co-supervisor record'
-      });
-    }
+    const coSupFac = matchFaculty(student.coSupervisor || '', student.coSupervisorId || '');
+    await syncRoleAssignment(coSupFac, 'co_supervisor', 'Synced from student co-supervisor record');
   }
 
   // Log activities to Supabase activity_logs

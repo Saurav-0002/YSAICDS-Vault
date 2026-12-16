@@ -167,5 +167,56 @@ class FacultyStaffModelsTest {
 
         assertTrue(FacultyStaffProcessor.matchesFacultyOwner(fac, facultySession, emptyList()))
         assertFalse(FacultyStaffProcessor.matchesFacultyOwner(fac, otherSession, emptyList()))
+
+        val linkedSession = UserSession(
+            userId = "uid-3",
+            email = "alt@shooliniuniversity.com",
+            fullName = "Dr. Meera",
+            role = AppRole.FACULTY,
+            status = "active",
+            linkedFacultyId = "SU777"
+        )
+        assertTrue(FacultyStaffProcessor.matchesFacultyOwner(fac, linkedSession, emptyList()))
+    }
+
+    @Test
+    fun `faculty student summary deduplicates multi-role assignments computes UG PG PhD counts and refuses partial or ambiguous names`() {
+        val fac1 = FacultyRecord(facultyId = "SU437", name = "Dr. Brij Bhushan Sharma")
+        val dupA = FacultyRecord(facultyId = "SU901", name = "Dr. Sam Verma")
+        val dupB = FacultyRecord(facultyId = "SU902", name = "Prof. Sam Verma")
+        val facPool = listOf(fac1, dupA, dupB)
+
+        val students = listOf(
+            // Matches fac1 via exact canonical name + also has explicit academic assignment -> counts once
+            DirectoryStudentRef(regNo = "PHD001", name = "Scholar One", studentType = "PhD", supervisor = "Dr Brij Bhushan Sharma"),
+            // Explicit co-supervisor assignment
+            DirectoryStudentRef(regNo = "PHD002", name = "Scholar Two", studentType = "PhD"),
+            // UG & PG via explicit academic assignments
+            DirectoryStudentRef(regNo = "UG001", name = "UG Student", studentType = "UG", programme = "B.Tech CSE"),
+            DirectoryStudentRef(regNo = "PG001", name = "PG Student", studentType = "PG", programme = "MCA"),
+            // Partial name MUST NOT match fac1
+            DirectoryStudentRef(regNo = "PHD003", name = "Partial Name", studentType = "PhD", supervisor = "Dr. Brij Bhushan"),
+            // Ambiguous canonical name across dupA and dupB MUST NOT auto-match by name
+            DirectoryStudentRef(regNo = "PHD004", name = "Ambiguous Name", studentType = "PhD", supervisor = "Dr. Sam Verma")
+        )
+
+        val assignments = listOf(
+            FacultyStudentAssignmentRecord(id = "1", studentRegNo = "PHD001", facultyId = "SU437", assignmentType = AssignmentType.ACADEMIC_ASSIGNMENT),
+            FacultyStudentAssignmentRecord(id = "2", studentRegNo = "PHD002", facultyId = "SU437", assignmentType = AssignmentType.CO_SUPERVISOR),
+            FacultyStudentAssignmentRecord(id = "3", studentRegNo = "UG001", facultyId = "SU437", assignmentType = AssignmentType.ACADEMIC_ASSIGNMENT),
+            FacultyStudentAssignmentRecord(id = "4", studentRegNo = "PG001", facultyId = "SU437", assignmentType = AssignmentType.ACADEMIC_ASSIGNMENT)
+        )
+
+        val summary = FacultyStaffProcessor.summarizeFacultyStudents(fac1, assignments, students, facPool)
+        assertEquals(4, summary.totalUniqueStudentsCount)
+        assertEquals(2, summary.assignedPhdScholarsCount)
+        assertEquals(1, summary.assignedUgStudentsCount)
+        assertEquals(1, summary.assignedPgStudentsCount)
+
+        val phd001 = summary.mappedStudents.first { it.regNo == "PHD001" }
+        assertEquals(listOf(AssignmentType.RESEARCH_SUPERVISOR, AssignmentType.ACADEMIC_ASSIGNMENT), phd001.assignmentTypes)
+
+        val dupSummary = FacultyStaffProcessor.summarizeFacultyStudents(dupA, assignments, students, facPool)
+        assertEquals(0, dupSummary.totalUniqueStudentsCount)
     }
 }
