@@ -1,6 +1,6 @@
 // YSAICDS Vault - UI Render Engine
-import { VaultDB, hashPassword, sortFacultyBySeniority, parsePositiveSeniorityOrder } from './db.js?v=47';
-import { VaultStorage } from './storage.js?v=1';
+import { VaultDB, hashPassword, sortFacultyBySeniority, parsePositiveSeniorityOrder } from './db.js?v=48';
+import { VaultStorage } from './storage.js?v=2';
 
 function loadScript(url) {
   return new Promise((resolve, reject) => {
@@ -18,11 +18,11 @@ function loadScript(url) {
     document.head.appendChild(script);
   });
 }
-import { Auth } from './auth.js?v=45';
-import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=2';
+import { Auth } from './auth.js?v=46';
+import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=3';
 import { buildAllFacultySummaries, computeFacultyStudentSummary, doesFacultyMatchSession } from './faculty-mapping.js?v=1';
-import { ExcelEngine, SCHEMAS } from './excel.js?v=22';
-import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=42';
+import { ExcelEngine, SCHEMAS } from './excel.js?v=23';
+import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=43';
 
 // Document Helper Functions (Show, Print, Download & AI Auto-Extraction)
 

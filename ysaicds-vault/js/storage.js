@@ -1,5 +1,5 @@
 // YSAICDS Vault - Private Supabase Storage Engine (Bucket: ysaicds-vault-documents)
-import { ensureSupabaseClient } from './supabase.js?v=1';
+import { ensureSupabaseClient } from './supabase.js?v=2';
 
 export const STORAGE_BUCKET = 'ysaicds-vault-documents';
 export const STORAGE_REF_PREFIX = `sb://${STORAGE_BUCKET}/`;

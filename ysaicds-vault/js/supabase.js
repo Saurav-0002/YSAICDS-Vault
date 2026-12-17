@@ -46,31 +46,77 @@ export async function ensureSupabaseClient() {
   throw new Error('Authentication service could not be initialized. Please check your internet connection and reload.');
 }
 
-export async function callEdgeFunction(functionName, payload = {}, accessToken = null) {
-  let token = accessToken;
-  if (!token) {
+const ACCESS_TOKEN_REFRESH_BUFFER_MS = 60_000;
+
+export async function getValidAccessToken(forceRefresh = false) {
+  const client = await ensureSupabaseClient();
+  const { data, error } = await client.auth.getSession();
+  let session = data?.session || null;
+
+  const expiresAtMs = session?.expires_at ? Number(session.expires_at) * 1000 : 0;
+  const isNearExpiry = !expiresAtMs || (expiresAtMs - Date.now() < ACCESS_TOKEN_REFRESH_BUFFER_MS);
+
+  if (forceRefresh || error || !session?.access_token || isNearExpiry) {
     try {
-      const client = await ensureSupabaseClient();
-      const { data } = await client.auth.getSession();
-      token = data?.session?.access_token || null;
+      const { data: refreshed, error: refreshErr } = await client.auth.refreshSession();
+      if (!refreshErr && refreshed?.session?.access_token) {
+        session = refreshed.session;
+      } else if (forceRefresh) {
+        return null;
+      }
+    } catch (_) {
+      if (forceRefresh) return null;
+    }
+  }
+
+  return session?.access_token || null;
+}
+
+export async function callEdgeFunction(functionName, payload = {}, accessToken = null) {
+  const isPublicAuthCall = functionName === 'auth-username-login';
+  const hasExplicitToken = Boolean(accessToken);
+
+  let token = accessToken;
+  if (!token && !isPublicAuthCall) {
+    try {
+      token = await getValidAccessToken(false);
+    } catch (_) {
+      token = null;
+    }
+    if (!token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+  }
+
+  const executePost = async (bearerToken) => {
+    const headers = {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_PUBLISHABLE_KEY
+    };
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
+
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/${functionName}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload || {})
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  };
+
+  let { res, data } = await executePost(token);
+
+  if (res.status === 401 && !isPublicAuthCall && !hasExplicitToken) {
+    try {
+      const refreshedToken = await getValidAccessToken(true);
+      if (refreshedToken) {
+        ({ res, data } = await executePost(refreshedToken));
+      }
     } catch (_) {}
   }
 
-  const headers = {
-    'Content-Type': 'application/json',
-    apikey: SUPABASE_PUBLISHABLE_KEY
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/${functionName}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload || {})
-  });
-
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data?.error || data?.message || `Server request failed (${res.status})`);
   }

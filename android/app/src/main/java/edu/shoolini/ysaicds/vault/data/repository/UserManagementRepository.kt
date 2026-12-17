@@ -93,14 +93,14 @@ class SupabaseUserManagementRepository(
             return UserListResult.Unauthorized("Only Super Admin or authorized Department Admin can manage user accounts.")
         }
 
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserListResult.Unauthorized("Session expired. Please sign in again.")
 
         return try {
             coroutineScope {
                 val usersDeferred = async {
                     val req = buildJsonObject { put("action", "list_users") }.toString()
-                    val raw = EdgeFunctionClient.post("admin-user-management", req, accessToken = token)
+                    val raw = postAdminWithTokenRefresh(req, initialToken = token)
                     val arr = json.parseToJsonElement(raw).jsonObject["users"]?.jsonArray ?: JsonArray(emptyList())
                     arr.map { json.decodeFromJsonElement<UserProfile>(it) }
                 }
@@ -177,7 +177,7 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun createUser(request: CreateUserAccountRequest): UserActionResult {
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserActionResult.Error("Session expired. Please sign in again.")
 
         return invokeAdminAction(token) {
@@ -205,7 +205,7 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun updateUser(request: UpdateUserAccountRequest): UserActionResult {
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserActionResult.Error("Session expired. Please sign in again.")
 
         return invokeAdminAction(token) {
@@ -229,7 +229,7 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun toggleUserStatus(userId: String, nextStatus: String): UserActionResult {
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserActionResult.Error("Session expired. Please sign in again.")
 
         return invokeAdminAction(token) {
@@ -240,7 +240,7 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun sendInvite(userId: String): UserActionResult {
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserActionResult.Error("Session expired. Please sign in again.")
 
         return invokeAdminAction(token) {
@@ -251,7 +251,7 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun sendPasswordReset(userId: String): UserActionResult {
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserActionResult.Error("Session expired. Please sign in again.")
 
         return invokeAdminAction(token) {
@@ -262,7 +262,7 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun setUserPassword(userId: String, newPassword: String): UserActionResult {
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserActionResult.Error("Session expired. Please sign in again.")
 
         return invokeAdminAction(token) {
@@ -273,7 +273,7 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun deleteUser(userId: String): UserActionResult {
-        val token = supabase.auth.currentAccessTokenOrNull()
+        val token = resolveValidAccessToken(forceRefresh = false)
             ?: return UserActionResult.Error("Session expired. Please sign in again.")
 
         return invokeAdminAction(token) {
@@ -359,13 +359,30 @@ class SupabaseUserManagementRepository(
         }
     }
 
-    private suspend inline fun invokeAdminAction(
+    private suspend fun resolveValidAccessToken(forceRefresh: Boolean = false): String? {
+        if (forceRefresh || supabase.auth.currentAccessTokenOrNull().isNullOrBlank()) {
+            runCatching { supabase.auth.refreshCurrentSession() }
+        }
+        return supabase.auth.currentAccessTokenOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun postAdminWithTokenRefresh(bodyJson: String, initialToken: String): String {
+        return try {
+            EdgeFunctionClient.post("admin-user-management", bodyJson, accessToken = initialToken)
+        } catch (e: EdgeFunctionException) {
+            if (e.httpStatus != 401) throw e
+            val refreshed = resolveValidAccessToken(forceRefresh = true) ?: throw e
+            EdgeFunctionClient.post("admin-user-management", bodyJson, accessToken = refreshed)
+        }
+    }
+
+    private suspend fun invokeAdminAction(
         token: String,
-        crossinline builder: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit
+        builder: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit
     ): UserActionResult {
         return try {
             val req = buildJsonObject { builder() }.toString()
-            val raw = EdgeFunctionClient.post("admin-user-management", req, accessToken = token)
+            val raw = postAdminWithTokenRefresh(req, initialToken = token)
             val obj = json.parseToJsonElement(raw).jsonObject
             val msg = obj["message"]?.jsonPrimitive?.contentOrNull ?: "Operation completed."
             val userElem = obj["user"]

@@ -1,6 +1,6 @@
 // YSAICDS Vault - Supabase PostgreSQL & Cloud Storage Database Layer
-import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=1';
-import { VaultStorage, STORAGE_BUCKET } from './storage.js?v=1';
+import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=2';
+import { VaultStorage, STORAGE_BUCKET } from './storage.js?v=2';
 
 const SUPER_ADMIN_EMAIL = 'saurabhsharma7707@gmail.com';
 const LEGACY_INDEXED_DB_NAME = 'YsaicdsVaultDB';

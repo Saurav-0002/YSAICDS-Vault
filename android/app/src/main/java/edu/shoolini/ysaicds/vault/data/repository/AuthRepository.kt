@@ -8,6 +8,7 @@ import edu.shoolini.ysaicds.vault.core.supabase.EdgeFunctionClient
 import edu.shoolini.ysaicds.vault.core.supabase.EdgeFunctionException
 import edu.shoolini.ysaicds.vault.core.supabase.SupabaseClientProvider
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.exception.AuthRestException
 import io.github.jan.supabase.auth.status.RefreshFailureCause
@@ -145,14 +146,21 @@ class SupabaseAuthRepository(
         val user = try {
             supabase.auth.retrieveUserForCurrentSession(updateSession = true)
         } catch (e: Exception) {
-            return if (isNetworkException(e)) {
-                AuthResult.Error(
+            if (isNetworkException(e)) {
+                return AuthResult.Error(
                     AuthErrorType.NETWORK,
                     "Network error while verifying your session. Please check your connection and retry."
                 )
+            }
+            val refreshedUser = runCatching {
+                supabase.auth.refreshCurrentSession()
+                supabase.auth.retrieveUserForCurrentSession(updateSession = true)
+            }.getOrNull()
+            if (refreshedUser != null) {
+                refreshedUser
             } else {
                 signOutQuietly()
-                AuthResult.SessionExpired("Your session has expired. Please sign in again.")
+                return AuthResult.SessionExpired("Your session has expired. Please sign in again.")
             }
         }
 
@@ -363,7 +371,7 @@ class SupabaseAuthRepository(
 
     private suspend fun signOutQuietly() {
         try {
-            supabase.auth.signOut()
+            supabase.auth.signOut(SignOutScope.LOCAL)
         } catch (_: Exception) {
             // Ignore cleanup errors when clearing invalid local session state
         }

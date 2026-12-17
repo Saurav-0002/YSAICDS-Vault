@@ -1,13 +1,36 @@
 // YSAICDS Vault - Authentication & RBAC Engine (Supabase Auth + public.profiles)
-import { VaultDB } from './db.js?v=47';
-import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=1';
+import { VaultDB } from './db.js?v=48';
+import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=2';
 
 const LEGACY_SESSION_KEY = 'ysaicds_session';
+const LAST_ACTIVE_STORAGE_KEY = 'ysaicds_last_active_at';
 const VALID_ROLES = new Set(['super_admin', 'dept_admin', 'faculty', 'staff', 'read_only', 'student']);
 const TIMEOUT_MINUTES = 15;
 
 let sessionTimeoutToken = null;
 let lastActiveTime = Date.now();
+
+function recordActivityTimestamp(ts = Date.now()) {
+  lastActiveTime = ts;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(ts));
+    }
+  } catch (_) {}
+}
+
+function getLatestActivityTimestamp() {
+  let latest = lastActiveTime;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const stored = Number(localStorage.getItem(LAST_ACTIVE_STORAGE_KEY) || 0);
+      if (Number.isFinite(stored) && stored > latest) {
+        latest = stored;
+      }
+    }
+  } catch (_) {}
+  return latest;
+}
 
 function clearLegacyLocalAuthStorage() {
   try {
@@ -146,21 +169,48 @@ export class Auth {
         this._pendingPasswordSetup = true;
       }
 
-      const { data: { session: sbSession }, error: sessErr } = await supabase.auth.getSession();
-      if (sessErr || !sbSession) {
+      const { data: { session: initialSession }, error: sessErr } = await supabase.auth.getSession();
+      if (sessErr || !initialSession) {
         this._currentSession = null;
         return null;
       }
 
-      const { data: { user }, error: userErr } = await supabase.auth.getUser();
+      let activeSession = initialSession;
+      const expiresAtMs = activeSession.expires_at ? Number(activeSession.expires_at) * 1000 : 0;
+      if (!expiresAtMs || (expiresAtMs - Date.now() < 60_000)) {
+        try {
+          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+          if (!refreshErr && refreshed?.session) {
+            activeSession = refreshed.session;
+          }
+        } catch (_) {}
+      }
+
+      let { data: { user }, error: userErr } = await supabase.auth.getUser();
+      if ((userErr || !user) && activeSession?.refresh_token) {
+        try {
+          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+          if (!refreshErr && refreshed?.session) {
+            const retryUserRes = await supabase.auth.getUser();
+            user = retryUserRes?.data?.user || refreshed?.user || null;
+            userErr = retryUserRes?.error || null;
+          }
+        } catch (_) {}
+      }
+
       if (userErr || !user) {
+        const msg = String(userErr?.message || '').toLowerCase();
+        const isTransientNetworkError = msg.includes('failed to fetch') || msg.includes('network') || msg.includes('timeout');
         this._currentSession = null;
-        try { await supabase.auth.signOut({ scope: 'local' }); } catch (_) {}
+        if (!isTransientNetworkError) {
+          try { await supabase.auth.signOut({ scope: 'local' }); } catch (_) {}
+        }
         return null;
       }
 
       const profile = await this._fetchAndValidateProfile(supabase, user);
       this._currentSession = this._buildSession(user, profile);
+      this.resetActivityTimer();
 
       if (this._pendingPasswordSetup && typeof window !== 'undefined' && window.history?.replaceState) {
         window.history.replaceState({}, document.title, window.location.pathname);
@@ -274,19 +324,9 @@ export class Auth {
     return data;
   }
 
-  // Logout current user
+  // Logout current browser session locally (never revoke other browsers/devices via global signOut)
   static async logout(reason = 'user_request') {
     const session = this.getCurrentSession();
-    this._currentSession = null;
-    clearLegacyLocalAuthStorage();
-    this.clearActivityTimer();
-
-    try {
-      const supabase = await ensureSupabaseClient();
-      await supabase.auth.signOut();
-    } catch (err) {
-      console.warn('Supabase signOut warning:', err);
-    }
 
     if (session) {
       try {
@@ -295,6 +335,17 @@ export class Auth {
       } catch (logErr) {
         console.warn('Unable to write logout audit log:', logErr);
       }
+    }
+
+    this._currentSession = null;
+    clearLegacyLocalAuthStorage();
+    this.clearActivityTimer();
+
+    try {
+      const supabase = await ensureSupabaseClient();
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (err) {
+      console.warn('Supabase signOut warning:', err);
     }
 
     if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
@@ -314,13 +365,13 @@ export class Auth {
 
   // Activity timer resetting
   static resetActivityTimer() {
-    lastActiveTime = Date.now();
+    recordActivityTimestamp(Date.now());
     this.clearActivityTimer();
 
-    // Check every 30 seconds for session timeout
+    // Check every 30 seconds for session timeout across same-origin tabs
     sessionTimeoutToken = setInterval(() => {
       const now = Date.now();
-      const diffMs = now - lastActiveTime;
+      const diffMs = now - getLatestActivityTimestamp();
       const diffMin = diffMs / (1000 * 60);
 
       if (diffMin >= TIMEOUT_MINUTES) {
@@ -342,7 +393,7 @@ export class Auth {
     events.forEach(event => {
       window.addEventListener(event, () => {
         if (this.isLoggedIn()) {
-          lastActiveTime = Date.now();
+          recordActivityTimestamp(Date.now());
         }
       }, { passive: true });
     });
