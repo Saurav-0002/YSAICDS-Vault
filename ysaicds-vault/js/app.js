@@ -1,7 +1,7 @@
 // YSAICDS Vault - Application Controller & Router
-import { VaultDB } from './db.js?v=46';
+import { VaultDB } from './db.js?v=47';
 import { Auth } from './auth.js?v=45';
-import { UI } from './ui.js?v=48';
+import { UI } from './ui.js?v=49';
 import { openForgotPasswordModal, openChangePasswordModal, openAboutAppModal } from './user-management.js?v=2';
 
 class App {

@@ -1,5 +1,5 @@
 // YSAICDS Vault - UI Render Engine
-import { VaultDB, hashPassword } from './db.js?v=46';
+import { VaultDB, hashPassword, sortFacultyBySeniority, parsePositiveSeniorityOrder } from './db.js?v=47';
 import { VaultStorage } from './storage.js?v=1';
 
 function loadScript(url) {
@@ -21,7 +21,7 @@ function loadScript(url) {
 import { Auth } from './auth.js?v=45';
 import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=2';
 import { buildAllFacultySummaries, computeFacultyStudentSummary, doesFacultyMatchSession } from './faculty-mapping.js?v=1';
-import { ExcelEngine, SCHEMAS } from './excel.js?v=21';
+import { ExcelEngine, SCHEMAS } from './excel.js?v=22';
 import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=42';
 
 // Document Helper Functions (Show, Print, Download & AI Auto-Extraction)
@@ -5295,6 +5295,12 @@ export class UI {
               } else if (moduleKey === 'faculty' || moduleKey === 'staff') {
                 item.record.documents = old.documents || [];
                 item.record.photo = old.photo || '';
+                if (moduleKey === 'faculty') {
+                  item.record.faculty_type = item.record.faculty_type || old.faculty_type || 'CSE';
+                  if (!item.record.seniorityOrder && old.seniorityOrder) {
+                    item.record.seniorityOrder = old.seniorityOrder;
+                  }
+                }
               }
             }
             updatedCount++;
@@ -8607,6 +8613,9 @@ export class UI {
       const tableBtn = document.getElementById('view-mode-table-btn');
 
       let currentMode = localStorage.getItem('vault_faculty_view_mode') || 'grid';
+      let currentPage = 1;
+      let pageSize = parseInt(localStorage.getItem('vault_faculty_page_size') || '20', 10);
+      if (isNaN(pageSize) || pageSize < 0) pageSize = 20;
       let allFaculty = [];
       let fullFacultyPool = [];
       let allStudents = [];
@@ -8696,6 +8705,7 @@ export class UI {
                 <div>
                   <h3 style="margin:0; font-size:1.15rem;">${escHtml(f.name)}</h3>
                   <div class="flex gap-1 align-center flex-wrap" style="margin-top:0.3rem;">
+                    ${f.seniorityOrder ? `<span class="badge badge-secondary" style="font-family:monospace;" title="Excel Seniority Sequence">#${escHtml(String(f.seniorityOrder))}</span>` : ''}
                     <span class="badge badge-secondary" style="font-family:monospace;">${escHtml(f.facultyId)}</span>
                     <span class="badge badge-info">${escHtml(f.designation || 'Faculty')}</span>
                     <span class="badge badge-success">${escHtml(f.faculty_type || f.department || 'YSAICDS')}</span>
@@ -8937,6 +8947,10 @@ export class UI {
                   <input type="text" id="edit-fac-office" class="form-control" value="${f.officeDetails || ''}" style="padding-left: 1rem;" required>
                 </div>
                 <div class="form-group">
+                  <label class="form-label">Seniority Position (Uploaded Excel Order)</label>
+                  <input type="number" id="edit-fac-seniority" class="form-control" min="1" value="${f.seniorityOrder || ''}" placeholder="Preserve existing sequence" style="padding-left: 1rem;">
+                </div>
+                <div class="form-group">
                   <label class="form-label">Change Photo (Optional)</label>
                   <input type="file" id="edit-fac-photo" class="form-control" style="padding-left: 1rem;" accept="image/*">
                 </div>
@@ -8953,6 +8967,7 @@ export class UI {
             document.getElementById('edit-faculty-form').onsubmit = async (e) => {
               e.preventDefault();
               try {
+                const editedOrder = parsePositiveSeniorityOrder(document.getElementById('edit-fac-seniority')?.value);
                 const updated = {
                   ...f,
                   name: document.getElementById('edit-fac-name').value.trim(),
@@ -8962,7 +8977,8 @@ export class UI {
                   email: document.getElementById('edit-fac-email').value.trim(),
                   mobile: document.getElementById('edit-fac-mobile').value.trim(),
                   officeDetails: document.getElementById('edit-fac-office').value.trim(),
-                  faculty_type: document.getElementById('edit-fac-type').value
+                  faculty_type: document.getElementById('edit-fac-type').value,
+                  seniorityOrder: editedOrder !== null ? editedOrder : (f.seniorityOrder || null)
                 };
 
                 const photoFile = document.getElementById('edit-fac-photo').files[0];
@@ -9248,9 +9264,45 @@ export class UI {
       };
 
       const renderFacultyList = (filteredList) => {
+        const orderedList = sortFacultyBySeniority(filteredList);
+        const totalItems = orderedList.length;
+        const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(totalItems / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        if (currentPage < 1) currentPage = 1;
+        const startIndex = pageSize === 0 ? 0 : (currentPage - 1) * pageSize;
+        const pagedList = pageSize === 0 ? orderedList : orderedList.slice(startIndex, startIndex + pageSize);
+
         if (countLabel) {
-          countLabel.innerText = `Showing ${filteredList.length} faculty members`;
+          countLabel.innerText = totalItems === 0
+            ? 'Showing 0 faculty members'
+            : `Showing ${startIndex + 1}–${startIndex + pagedList.length} of ${totalItems} faculty members (Seniority Order)`;
         }
+
+        const renderPaginationBar = () => {
+          if (totalItems === 0) return '';
+          return `
+            <div class="flex justify-between align-center flex-wrap gap-2" style="margin-top: 1.25rem; padding: 0.75rem 1rem; background: var(--background); border-radius: var(--radius-md); border: 1px solid var(--border); font-size: 0.85rem;">
+              <div class="flex align-center gap-2">
+                <span class="text-muted">Per page:</span>
+                <select id="faculty-page-size-select" class="form-control" style="width: auto; padding: 0.25rem 0.6rem; font-size: 0.85rem;">
+                  <option value="10" ${pageSize === 10 ? 'selected' : ''}>10</option>
+                  <option value="20" ${pageSize === 20 ? 'selected' : ''}>20</option>
+                  <option value="50" ${pageSize === 50 ? 'selected' : ''}>50</option>
+                  <option value="0" ${pageSize === 0 ? 'selected' : ''}>All (${totalItems})</option>
+                </select>
+                <span class="text-muted">Page <strong>${currentPage}</strong> of <strong>${totalPages}</strong></span>
+              </div>
+              <div class="flex align-center gap-1">
+                <button type="button" class="btn btn-secondary btn-sm" id="faculty-prev-page-btn" ${currentPage <= 1 ? 'disabled' : ''}>
+                  <i class="fas fa-chevron-left"></i> Prev
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="faculty-next-page-btn" ${currentPage >= totalPages ? 'disabled' : ''}>
+                  Next <i class="fas fa-chevron-right"></i>
+                </button>
+              </div>
+            </div>
+          `;
+        };
 
         if (currentMode === 'grid') {
           gridBtn.classList.remove('btn-secondary');
@@ -9258,13 +9310,14 @@ export class UI {
           tableBtn.classList.remove('btn-primary');
           tableBtn.classList.add('btn-secondary');
 
-          if (filteredList.length === 0) {
+          if (pagedList.length === 0) {
             container.innerHTML = `<div class="panel text-center text-muted" style="width: 100%;">No faculty profiles found.</div>`;
           } else {
             container.innerHTML = `
               <div class="user-grid">
-                ${filteredList.map(f => {
+                ${pagedList.map((f, idx) => {
                   const summary = getSummaryFor(f);
+                  const seqNum = f.seniorityOrder || (startIndex + idx + 1);
                   return `
                   <div class="user-card animate-fade-in">
                     <div class="flex align-center gap-3">
@@ -9276,6 +9329,7 @@ export class UI {
                       <div>
                         <h4 class="font-bold" style="font-size: 1.05rem;">${f.name}</h4>
                         <div class="flex gap-1 align-center flex-wrap" style="margin-top: 0.25rem;">
+                          <span class="badge badge-secondary" style="font-size: 0.7rem; padding: 0.15rem 0.5rem; font-family: monospace;" title="Excel Seniority Sequence">#${seqNum}</span>
                           <span class="badge badge-info" style="font-size: 0.7rem; padding: 0.15rem 0.5rem;">${f.designation}</span>
                           <span class="badge badge-success" style="font-size: 0.7rem; padding: 0.15rem 0.5rem; background-color: var(--success); color: white;">${f.faculty_type || 'CSE'}</span>
                           <span class="badge badge-primary" style="font-size: 0.7rem; padding: 0.15rem 0.5rem;">Students: ${summary.totalCount}</span>
@@ -9317,6 +9371,7 @@ export class UI {
                 `;
                 }).join('')}
               </div>
+              ${renderPaginationBar()}
             `;
           }
         } else {
@@ -9326,12 +9381,13 @@ export class UI {
           gridBtn.classList.remove('btn-primary');
           gridBtn.classList.add('btn-secondary');
 
-          if (filteredList.length === 0) {
+          if (pagedList.length === 0) {
             container.innerHTML = `
               <div class="table-container">
                 <table class="data-table">
                   <thead>
                     <tr>
+                      <th>Sr.</th>
                       <th>SU Code</th>
                       <th>Name of the Faculty</th>
                       <th>Type</th>
@@ -9346,7 +9402,7 @@ export class UI {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td colspan="11" class="text-center text-muted">No faculty profiles found.</td></tr>
+                    <tr><td colspan="12" class="text-center text-muted">No faculty profiles found.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -9357,6 +9413,7 @@ export class UI {
                 <table class="data-table">
                   <thead>
                     <tr>
+                      <th>Sr.</th>
                       <th>SU Code</th>
                       <th>Name of the Faculty</th>
                       <th>Type</th>
@@ -9371,10 +9428,12 @@ export class UI {
                     </tr>
                   </thead>
                   <tbody>
-                    ${filteredList.map(f => {
+                    ${pagedList.map((f, idx) => {
                       const summary = getSummaryFor(f);
+                      const seqNum = f.seniorityOrder || (startIndex + idx + 1);
                       return `
                       <tr>
+                        <td><span class="badge badge-secondary" style="font-family: monospace;">#${seqNum}</span></td>
                         <td class="font-bold">${f.facultyId}</td>
                         <td>
                           <div class="flex align-center gap-2">
@@ -9421,14 +9480,45 @@ export class UI {
                   </tbody>
                 </table>
               </div>
+              ${renderPaginationBar()}
             `;
           }
+        }
+
+        const pageSizeSelect = document.getElementById('faculty-page-size-select');
+        if (pageSizeSelect) {
+          pageSizeSelect.onchange = () => {
+            pageSize = parseInt(pageSizeSelect.value, 10);
+            if (isNaN(pageSize) || pageSize < 0) pageSize = 20;
+            localStorage.setItem('vault_faculty_page_size', String(pageSize));
+            currentPage = 1;
+            renderFacultyList(orderedList);
+          };
+        }
+        const prevBtn = document.getElementById('faculty-prev-page-btn');
+        if (prevBtn) {
+          prevBtn.onclick = () => {
+            if (currentPage > 1) {
+              currentPage--;
+              renderFacultyList(orderedList);
+            }
+          };
+        }
+        const nextBtn = document.getElementById('faculty-next-page-btn');
+        if (nextBtn) {
+          nextBtn.onclick = () => {
+            if (currentPage < totalPages) {
+              currentPage++;
+              renderFacultyList(orderedList);
+            }
+          };
         }
 
         bindActions();
       };
 
-      const applyFilters = () => {
+      const applyFilters = (resetPage = false) => {
+        if (resetPage) currentPage = 1;
         const query = searchInput ? searchInput.value.toLowerCase().trim() : '';
         const typeVal = typeFilterSelect ? typeFilterSelect.value : '';
 
@@ -9444,7 +9534,7 @@ export class UI {
         renderFacultyList(filtered);
       };
 
-      // Load faculty, students, and explicit mapping data in parallel, sorted by seniority
+      // Load faculty, students, and explicit mapping data in parallel in strict uploaded Excel seniority order
       (async () => {
         const [loadedFaculty, loadedStudents, loadedAssignments] = await Promise.all([
           VaultDB.getAll('faculty'),
@@ -9452,14 +9542,14 @@ export class UI {
           VaultDB.getFacultyStudentAssignments().catch(() => [])
         ]);
 
-        fullFacultyPool = loadedFaculty;
+        fullFacultyPool = sortFacultyBySeniority(loadedFaculty);
         allStudents = loadedStudents;
         allAssignments = loadedAssignments;
 
         if (session?.role === 'faculty') {
-          allFaculty = loadedFaculty.filter(fac => doesFacultyMatchSession(fac, session, allAssignments));
+          allFaculty = fullFacultyPool.filter(fac => doesFacultyMatchSession(fac, session, allAssignments));
         } else {
-          allFaculty = loadedFaculty;
+          allFaculty = fullFacultyPool;
         }
 
         recomputeSummaries();
@@ -9469,41 +9559,19 @@ export class UI {
             fac.photo = await VaultStorage.getSignedUrl(fac.photo).catch(() => '');
           }
         }
-        
-        const getDesignationWeight = (des) => {
-          const d = String(des || '').toLowerCase();
-          if (d.includes('head') || d.includes('dean') || d.includes('director')) return 1;
-          if (d.includes('professor')) {
-            if (d.includes('associate')) return 3;
-            if (d.includes('assistant')) return 4;
-            return 2; // Professor
-          }
-          if (d.includes('lecturer')) return 5;
-          if (d.includes('associate')) return 6; // e.g. Teaching Associate
-          return 10;
-        };
 
-        allFaculty.sort((a, b) => {
-          const weightA = getDesignationWeight(a.designation);
-          const weightB = getDesignationWeight(b.designation);
-          if (weightA !== weightB) return weightA - weightB;
-          
-          const dateA = a.joiningDate ? new Date(a.joiningDate).getTime() : Infinity;
-          const dateB = b.joiningDate ? new Date(b.joiningDate).getTime() : Infinity;
-          return dateA - dateB;
-        });
-
-        applyFilters();
+        allFaculty = sortFacultyBySeniority(allFaculty);
+        applyFilters(false);
       })();
 
       // Search handling
       if (searchInput) {
-        searchInput.addEventListener('input', applyFilters);
+        searchInput.addEventListener('input', () => applyFilters(true));
       }
 
       // Filter handling
       if (typeFilterSelect) {
-        typeFilterSelect.addEventListener('change', applyFilters);
+        typeFilterSelect.addEventListener('change', () => applyFilters(true));
       }
 
       // View Mode triggers
@@ -9511,14 +9579,14 @@ export class UI {
         gridBtn.onclick = () => {
           currentMode = 'grid';
           localStorage.setItem('vault_faculty_view_mode', 'grid');
-          applyFilters();
+          applyFilters(false);
         };
       }
       if (tableBtn) {
         tableBtn.onclick = () => {
           currentMode = 'table';
           localStorage.setItem('vault_faculty_view_mode', 'table');
-          applyFilters();
+          applyFilters(false);
         };
       }
 
@@ -9548,7 +9616,7 @@ export class UI {
               return matchesSearch && matchesType;
             });
 
-            await ExcelEngine.exportData(filteredData, 'faculty', 'Faculty_Members_Export');
+            await ExcelEngine.exportData(sortFacultyBySeniority(filteredData), 'faculty', 'Faculty_Members_Export');
             await VaultDB.addLog(session.username, session.name, 'EXCEL_EXPORT_FACULTY', `Exported ${filteredData.length} filtered faculty records.`);
             appController.showToast('Export downloaded successfully.', 'success');
           } catch (err) {
@@ -9607,6 +9675,10 @@ export class UI {
                 <input type="date" id="fac-join" class="form-control" style="padding-left: 1rem;" required>
               </div>
               <div class="form-group">
+                <label class="form-label">Seniority Position (Optional — leave blank to append at end)</label>
+                <input type="number" id="fac-seniority" class="form-control" min="1" placeholder="Auto-append at end (#${(fullFacultyPool.reduce((m, x) => Math.max(m, parsePositiveSeniorityOrder(x.seniorityOrder) || 0), 0)) + 1})" style="padding-left: 1rem;">
+              </div>
+              <div class="form-group">
                 <label class="form-label">Profile Photo (Image - Optional)</label>
                 <input type="file" id="fac-photo" class="form-control" style="padding-left: 1rem;" accept="image/*">
               </div>
@@ -9639,10 +9711,12 @@ export class UI {
                 return;
               }
 
+              const customSeniorityOrder = parsePositiveSeniorityOrder(document.getElementById('fac-seniority')?.value);
               const newFac = {
                 facultyId, name, designation, qualification, specialization,
                 email, mobile, officeDetails, joiningDate, photo: '', documents: [],
-                faculty_type
+                faculty_type,
+                ...(customSeniorityOrder !== null ? { seniorityOrder: customSeniorityOrder } : {})
               };
 
               const photoFile = document.getElementById('fac-photo').files[0];

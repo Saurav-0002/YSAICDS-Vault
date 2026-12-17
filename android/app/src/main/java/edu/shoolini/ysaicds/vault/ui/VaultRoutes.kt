@@ -177,7 +177,7 @@ internal fun FacultyRoute(
         onAddFacultyClick = { onUserInteraction(); viewModel.openAddFaculty(session) },
         onEditFacultyClick = { f -> onUserInteraction(); viewModel.openEditFaculty(f, session) },
         onCloseEditor = viewModel::closeEditor,
-        onSaveFaculty = { id, name, type, dept, des, qual, spec, email, mobile, office, join, tNo, srNo, st, photoName, photoBytes ->
+        onSaveFaculty = { id, name, type, dept, des, qual, spec, email, mobile, office, join, tNo, srNo, seniorityOrder, st, photoName, photoBytes ->
             onUserInteraction()
             viewModel.saveFaculty(
                 facultyId = id,
@@ -196,7 +196,8 @@ internal fun FacultyRoute(
                 status = st,
                 photoFileName = photoName,
                 photoBytes = photoBytes,
-                session = session
+                session = session,
+                seniorityOrder = seniorityOrder
             )
         },
         onUpdateFacultyStatus = { f, st -> onUserInteraction(); viewModel.updateFacultyStatus(f, st, session) },

@@ -2,6 +2,7 @@ package edu.shoolini.ysaicds.vault.core.util
 
 import edu.shoolini.ysaicds.vault.core.model.DirectoryStatus
 import edu.shoolini.ysaicds.vault.core.model.FacultyRecord
+import edu.shoolini.ysaicds.vault.core.model.FacultyStaffProcessor
 import edu.shoolini.ysaicds.vault.core.model.PhdScholarRecord
 import edu.shoolini.ysaicds.vault.core.model.PhdScholarStatus
 import edu.shoolini.ysaicds.vault.core.model.StaffRecord
@@ -135,9 +136,10 @@ object VaultExcelEngine {
     }
 
     fun exportFacultyXlsx(faculty: List<FacultyRecord>): ByteArray {
-        val rows = faculty.mapIndexed { idx, f ->
+        val ordered = FacultyStaffProcessor.sortFacultyBySeniority(faculty)
+        val rows = ordered.mapIndexed { idx, f ->
             listOf(
-                f.tNo.ifBlank { (idx + 1).toString() },
+                f.tNo.ifBlank { f.seniorityOrder?.takeIf { it > 0 }?.toString() ?: (idx + 1).toString() },
                 f.srNo.ifBlank { (idx + 1).toString() },
                 f.name,
                 f.designation,
@@ -262,10 +264,12 @@ object VaultExcelEngine {
         val idCol = mappedCols["facultyId"] ?: error("Spreadsheet is missing 'SU Code / Faculty ID'.")
         val nameCol = mappedCols["name"] ?: error("Spreadsheet is missing 'Name of the Faculty'.")
 
+        var excelSeq = 0
         return grid.drop(headerRowIdx + 1).mapNotNull { row ->
             val facultyId = row.cell(idCol)
             val name = row.cell(nameCol)
             if (facultyId.isEmpty() || name.isEmpty()) return@mapNotNull null
+            excelSeq++
             val spec = mappedCols["specialization"]?.let { row.cell(it) }.orEmpty()
             val rawType = mappedCols["faculty_type"]?.let { row.cell(it) }.orEmpty()
             val resolvedType = when {
@@ -287,7 +291,8 @@ object VaultExcelEngine {
                 mobile = mappedCols["mobile"]?.let { row.cell(it) }.orEmpty(),
                 email = mappedCols["email"]?.let { row.cell(it) }.orEmpty(),
                 joiningDate = mappedCols["joiningDate"]?.let { row.cell(it) }.orEmpty(),
-                status = DirectoryStatus.ACTIVE
+                status = DirectoryStatus.ACTIVE,
+                seniorityOrder = excelSeq
             )
         }
     }

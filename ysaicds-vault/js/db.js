@@ -276,7 +276,37 @@ function fromSupabaseStudentRow(row) {
   return result;
 }
 
+export function parsePositiveSeniorityOrder(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+export function sortFacultyBySeniority(list) {
+  if (!Array.isArray(list)) return [];
+  return [...list].sort((a, b) => {
+    const rankA = parsePositiveSeniorityOrder(a?.seniorityOrder)
+      ?? parsePositiveSeniorityOrder(a?.tNo)
+      ?? Number.MAX_SAFE_INTEGER;
+    const rankB = parsePositiveSeniorityOrder(b?.seniorityOrder)
+      ?? parsePositiveSeniorityOrder(b?.tNo)
+      ?? Number.MAX_SAFE_INTEGER;
+    if (rankA !== rankB) return rankA - rankB;
+
+    const tsA = a?.createdAt ? Date.parse(a.createdAt) : Number.MAX_SAFE_INTEGER;
+    const tsB = b?.createdAt ? Date.parse(b.createdAt) : Number.MAX_SAFE_INTEGER;
+    if (Number.isFinite(tsA) && Number.isFinite(tsB) && tsA !== tsB) return tsA - tsB;
+    return 0;
+  });
+}
+
 function toSupabaseFacultyRow(f) {
+  const resolvedOrder = parsePositiveSeniorityOrder(f.seniorityOrder)
+    ?? parsePositiveSeniorityOrder(f.tNo);
+  const profilePayload = { ...f };
+  if (resolvedOrder !== null) {
+    profilePayload.seniorityOrder = resolvedOrder;
+  }
   return {
     faculty_id: String(f.facultyId).trim(),
     name: String(f.name || '').trim(),
@@ -284,7 +314,8 @@ function toSupabaseFacultyRow(f) {
     designation: f.designation ? String(f.designation).trim() : null,
     department: f.department ? String(f.department).trim() : (f.faculty_type || null),
     status: f.status || 'active',
-    profile_data: f,
+    seniority_order: resolvedOrder,
+    profile_data: profilePayload,
     updated_at: new Date().toISOString()
   };
 }
@@ -292,6 +323,9 @@ function toSupabaseFacultyRow(f) {
 function fromSupabaseFacultyRow(row) {
   if (!row) return undefined;
   const pd = row.profile_data && typeof row.profile_data === 'object' ? row.profile_data : {};
+  const resolvedOrder = parsePositiveSeniorityOrder(row.seniority_order)
+    ?? parsePositiveSeniorityOrder(pd.seniorityOrder)
+    ?? parsePositiveSeniorityOrder(pd.tNo);
   return {
     ...pd,
     facultyId: row.faculty_id,
@@ -300,6 +334,8 @@ function fromSupabaseFacultyRow(row) {
     designation: row.designation || pd.designation || '',
     department: row.department || pd.department || '',
     faculty_type: pd.faculty_type || (String(row.department || '').toLowerCase().includes('math') ? 'Mathematics' : 'CSE'),
+    seniorityOrder: resolvedOrder,
+    createdAt: row.created_at || pd.createdAt || null,
     status: row.status || pd.status || 'active'
   };
 }
@@ -493,9 +529,10 @@ export class VaultDB {
         const { data, error } = await supabase
           .from('faculty')
           .select('*')
-          .order('created_at', { ascending: false });
+          .order('seniority_order', { ascending: true, nullsFirst: false })
+          .order('created_at', { ascending: true });
         if (error) throw new Error(error.message);
-        return (data || []).map(fromSupabaseFacultyRow);
+        return sortFacultyBySeniority((data || []).map(fromSupabaseFacultyRow));
       }
       case 'staff': {
         const { data, error } = await supabase
@@ -686,6 +723,25 @@ export class VaultDB {
       case 'faculty': {
         const prepared = await offloadPersonBinariesToStorage('faculty', value.facultyId, value);
         const row = toSupabaseFacultyRow(prepared);
+        if (row.seniority_order === null) {
+          const { data: existingFac } = await supabase
+            .from('faculty')
+            .select('seniority_order')
+            .eq('faculty_id', row.faculty_id)
+            .maybeSingle();
+          if (existingFac && parsePositiveSeniorityOrder(existingFac.seniority_order) !== null) {
+            row.seniority_order = parsePositiveSeniorityOrder(existingFac.seniority_order);
+          } else {
+            const { data: maxRows } = await supabase
+              .from('faculty')
+              .select('seniority_order')
+              .order('seniority_order', { ascending: false, nullsFirst: false })
+              .limit(1);
+            const currentMax = maxRows && maxRows[0] ? (parsePositiveSeniorityOrder(maxRows[0].seniority_order) || 0) : 0;
+            row.seniority_order = currentMax + 1;
+          }
+          row.profile_data = { ...(row.profile_data || {}), seniorityOrder: row.seniority_order };
+        }
         const { error } = await supabase
           .from('faculty')
           .upsert(row, { onConflict: 'faculty_id' });

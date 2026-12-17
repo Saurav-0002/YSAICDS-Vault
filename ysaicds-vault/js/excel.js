@@ -1,5 +1,5 @@
 // YSAICDS Vault - Reusable Excel Import & Export Engine
-import { VaultDB } from './db.js?v=46';
+import { VaultDB, sortFacultyBySeniority } from './db.js?v=47';
 
 function loadScript(url) {
   return new Promise((resolve, reject) => {
@@ -537,6 +537,7 @@ export class ExcelEngine {
            let imported = 0;
            let updated = 0;
            let failed = 0;
+           let facultySequence = 0;
 
            // Loop each data row starting strictly after the header row
            for (let i = headerRowIndex + 1; i < rows.length; i++) {
@@ -602,6 +603,8 @@ export class ExcelEngine {
              }
 
              if (moduleKey === 'faculty') {
+               facultySequence++;
+               item.seniorityOrder = facultySequence;
                if (item.faculty_type) {
                  const type = String(item.faculty_type).trim().toLowerCase();
                  item.faculty_type = (type.includes('math') || type.includes('mathematics')) ? 'Mathematics' : 'CSE';
@@ -694,6 +697,8 @@ export class ExcelEngine {
     await this.loadLibraries();
     const config = SCHEMAS[moduleKey];
     if (!config) throw new Error('Invalid export schema configuration.');
+
+    const exportRowsData = moduleKey === 'faculty' ? sortFacultyBySeniority(data) : data;
 
     try {
       // 1. Fetch template from IndexedDB settings store
@@ -826,7 +831,7 @@ export class ExcelEngine {
           return 0;
         };
 
-        data.forEach(item => {
+        exportRowsData.forEach(item => {
           const secIdx = getTargetSectionIndex(item);
           sectionRecords[secIdx].push(item);
         });
@@ -894,6 +899,10 @@ export class ExcelEngine {
                 let val = '';
                 if (objectKey === 'srNo') {
                   val = String(recordIndex + 1);
+                } else if (objectKey === 'tNo') {
+                  val = (item.tNo !== undefined && item.tNo !== '')
+                    ? item.tNo
+                    : (item.seniorityOrder ? String(item.seniorityOrder) : String(recordIndex + 1));
                 } else if (objectKey === 'courseName') {
                   val = item.courseName || item.programme || item.course || '';
                 } else if (objectKey === 'admissionYear') {
@@ -942,7 +951,7 @@ export class ExcelEngine {
         }
 
         // Just write data row-by-row
-        data.forEach((item, rowIndex) => {
+        exportRowsData.forEach((item, rowIndex) => {
           const targetRowIndex = dataStartRow + rowIndex;
           const targetRow = worksheet.getRow(targetRowIndex);
           config.headers.forEach((h, colIndex) => {
@@ -953,6 +962,10 @@ export class ExcelEngine {
               let val = '';
               if (h.toLowerCase() === 'sr. no.') {
                 val = String(rowIndex + 1);
+              } else if (objectKey === 'tNo') {
+                val = (item.tNo !== undefined && item.tNo !== '')
+                  ? item.tNo
+                  : (item.seniorityOrder ? String(item.seniorityOrder) : String(rowIndex + 1));
               } else if (objectKey === 'courseName') {
                 val = item.courseName || item.programme || item.course || '';
               } else if (objectKey === 'admissionYear') {

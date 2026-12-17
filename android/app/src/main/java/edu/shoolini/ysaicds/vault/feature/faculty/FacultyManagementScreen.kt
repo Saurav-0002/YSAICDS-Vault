@@ -147,6 +147,7 @@ fun FacultyManagementScreen(
         joiningDate: String,
         tNo: String,
         srNo: String,
+        seniorityOrder: Int?,
         status: DirectoryStatus,
         photoFileName: String?,
         photoBytes: ByteArray?
@@ -801,6 +802,9 @@ private fun FacultyMemberCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                faculty.seniorityOrder?.takeIf { it > 0 }?.let { seq ->
+                    InfoChip(text = "#$seq")
+                }
                 if (faculty.designation.isNotBlank()) {
                     InfoChip(text = faculty.designation, highlight = true)
                 }
@@ -1077,6 +1081,9 @@ private fun FacultyDetailView(
                         Text("Faculty Profile Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         HorizontalDivider()
                         DirectoryKeyValue("Faculty ID / SU Code", faculty.facultyId)
+                        faculty.seniorityOrder?.takeIf { it > 0 }?.let { seq ->
+                            DirectoryKeyValue("Seniority Position", "#$seq")
+                        }
                         if (faculty.tNo.isNotBlank()) DirectoryKeyValue("T. No.", faculty.tNo)
                         if (faculty.srNo.isNotBlank()) DirectoryKeyValue("Sr. No.", faculty.srNo)
                         DirectoryKeyValue("Full Name", faculty.name)
@@ -1553,6 +1560,7 @@ private fun FacultyEditorDialog(
         joiningDate: String,
         tNo: String,
         srNo: String,
+        seniorityOrder: Int?,
         status: DirectoryStatus,
         photoFileName: String?,
         photoBytes: ByteArray?
@@ -1573,6 +1581,9 @@ private fun FacultyEditorDialog(
     var joiningDate by remember(mode) { mutableStateOf(existing?.joiningDate.orEmpty()) }
     var tNo by remember(mode) { mutableStateOf(existing?.tNo.orEmpty()) }
     var srNo by remember(mode) { mutableStateOf(existing?.srNo.orEmpty()) }
+    var seniorityOrderText by remember(mode) {
+        mutableStateOf(existing?.seniorityOrder?.takeIf { it > 0 }?.toString().orEmpty())
+    }
     var status by remember(mode) { mutableStateOf(existing?.status ?: DirectoryStatus.ACTIVE) }
     var photoName by remember(mode) { mutableStateOf<String?>(null) }
     var photoBytes by remember(mode) { mutableStateOf<ByteArray?>(null) }
@@ -1788,6 +1799,20 @@ private fun FacultyEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                OutlinedTextField(
+                    value = seniorityOrderText,
+                    onValueChange = { input -> seniorityOrderText = input.filter { it.isDigit() } },
+                    enabled = !isSaving,
+                    label = { Text("Seniority Position (Optional)") },
+                    placeholder = {
+                        Text(
+                            if (mode is FacultyEditorMode.Create) "Leave blank to append at end"
+                            else "Uploaded Excel sequence"
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
@@ -1807,6 +1832,7 @@ private fun FacultyEditorDialog(
                         joiningDate,
                         tNo,
                         srNo,
+                        seniorityOrderText.trim().toIntOrNull()?.takeIf { it > 0 },
                         status,
                         photoName,
                         photoBytes

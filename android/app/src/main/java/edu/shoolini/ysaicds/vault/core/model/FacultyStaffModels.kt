@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
@@ -61,6 +62,8 @@ data class FacultyRowDto(
     val designation: String? = null,
     val department: String? = null,
     val status: String = "active",
+    @SerialName("seniority_order")
+    val seniorityOrder: Int? = null,
     @SerialName("profile_data")
     val profileData: JsonObject = JsonObject(emptyMap()),
     @SerialName("created_at")
@@ -78,6 +81,8 @@ data class FacultyWritePayload(
     val designation: String? = null,
     val department: String? = null,
     val status: String,
+    @SerialName("seniority_order")
+    val seniorityOrder: Int? = null,
     @SerialName("profile_data")
     val profileData: JsonObject
 )
@@ -91,6 +96,8 @@ data class StaffRowDto(
     val designation: String? = null,
     val department: String? = null,
     val status: String = "active",
+    @SerialName("seniority_order")
+    val seniorityOrder: Int? = null,
     @SerialName("profile_data")
     val profileData: JsonObject = JsonObject(emptyMap()),
     @SerialName("created_at")
@@ -108,6 +115,8 @@ data class StaffWritePayload(
     val designation: String? = null,
     val department: String? = null,
     val status: String,
+    @SerialName("seniority_order")
+    val seniorityOrder: Int? = null,
     @SerialName("profile_data")
     val profileData: JsonObject
 )
@@ -287,6 +296,8 @@ data class FacultyRecord(
     val joiningDate: String = "",
     val photo: String = "",
     val status: DirectoryStatus = DirectoryStatus.ACTIVE,
+    val seniorityOrder: Int? = null,
+    val createdAt: String = "",
     val documents: List<PersonDocumentRef> = emptyList(),
     val rawProfileData: JsonObject = JsonObject(emptyMap())
 ) {
@@ -319,6 +330,12 @@ data class FacultyRecord(
         putOrRemove(mergedMap, "mobile", mobile.trim())
         putOrRemove(mergedMap, "joiningDate", joiningDate.trim())
         putOrRemove(mergedMap, "photo", photo.trim())
+        val resolvedOrder = seniorityOrder?.takeIf { it > 0 }
+        if (resolvedOrder != null) {
+            mergedMap["seniorityOrder"] = JsonPrimitive(resolvedOrder)
+        } else {
+            mergedMap.remove("seniorityOrder")
+        }
 
         return FacultyWritePayload(
             facultyId = cleanId,
@@ -327,6 +344,7 @@ data class FacultyRecord(
             designation = designation.trim().ifEmpty { null },
             department = cleanDept.ifEmpty { null },
             status = status.wireValue,
+            seniorityOrder = resolvedOrder,
             profileData = JsonObject(mergedMap)
         )
     }
@@ -341,6 +359,9 @@ data class FacultyRecord(
                 dept.contains("math", ignoreCase = true) -> "Mathematics"
                 else -> "CSE"
             }
+            val resolvedOrder = dto.seniorityOrder?.takeIf { it > 0 }
+                ?: pd["seniorityOrder"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
+                ?: pd.str("tNo")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
             return FacultyRecord(
                 facultyId = dto.facultyId,
                 tNo = pd.str("tNo").orEmpty(),
@@ -357,6 +378,8 @@ data class FacultyRecord(
                 joiningDate = pd.str("joiningDate").orEmpty(),
                 photo = pd.str("photo").orEmpty(),
                 status = DirectoryStatus.fromWire(dto.status.ifBlank { pd.str("status") }),
+                seniorityOrder = resolvedOrder,
+                createdAt = dto.createdAt.orEmpty(),
                 documents = parseDocuments(pd["documents"] as? JsonArray),
                 rawProfileData = pd
             )
@@ -377,6 +400,8 @@ data class StaffRecord(
     val mobile: String = "",
     val joiningDate: String = "",
     val status: DirectoryStatus = DirectoryStatus.ACTIVE,
+    val seniorityOrder: Int? = null,
+    val createdAt: String = "",
     val documents: List<PersonDocumentRef> = emptyList(),
     val rawProfileData: JsonObject = JsonObject(emptyMap())
 ) {
@@ -506,11 +531,19 @@ object FacultyStaffProcessor {
         return 10
     }
 
+    fun effectiveSeniorityRank(faculty: FacultyRecord): Int =
+        faculty.seniorityOrder?.takeIf { it > 0 }
+            ?: faculty.tNo.trim().toIntOrNull()?.takeIf { it > 0 }
+            ?: Int.MAX_VALUE
+
+    /**
+     * Strict uploaded Excel seniority ordering (`seniority_order` / `T. No`), falling back ONLY
+     * to creation timestamp when numeric seniority is absent — never alphabetical or designation-based.
+     */
     fun sortFacultyBySeniority(list: List<FacultyRecord>): List<FacultyRecord> =
         list.sortedWith(
-            compareBy<FacultyRecord> { designationWeight(it.designation) }
-                .thenBy { parseSortableDate(it.joiningDate) }
-                .thenBy { it.name.lowercase() }
+            compareBy<FacultyRecord> { effectiveSeniorityRank(it) }
+                .thenBy { it.createdAt.ifBlank { "9999-12-31T23:59:59Z" } }
         )
 
     fun sortStaff(list: List<StaffRecord>): List<StaffRecord> =

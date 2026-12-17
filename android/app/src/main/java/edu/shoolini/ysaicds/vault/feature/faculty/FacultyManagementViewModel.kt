@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import edu.shoolini.ysaicds.vault.core.model.AssignmentType
 import edu.shoolini.ysaicds.vault.core.model.DirectoryStatus
 import edu.shoolini.ysaicds.vault.core.model.FacultyRecord
+import edu.shoolini.ysaicds.vault.core.model.FacultyStaffProcessor
 import edu.shoolini.ysaicds.vault.core.model.UserSession
 import edu.shoolini.ysaicds.vault.core.util.VaultExcelEngine
 import edu.shoolini.ysaicds.vault.data.repository.AssignmentMutationResult
@@ -207,7 +208,8 @@ class FacultyManagementViewModel(
         status: DirectoryStatus,
         photoFileName: String?,
         photoBytes: ByteArray?,
-        session: UserSession
+        session: UserSession,
+        seniorityOrder: Int? = null
     ) {
         if (!session.role.canEditFaculty) {
             _uiState.update { it.copy(mutationError = "Access denied: Only administrators can modify faculty records.") }
@@ -229,6 +231,16 @@ class FacultyManagementViewModel(
             is FacultyEditorMode.Edit -> mode.existing
         }
 
+        val resolvedSeniorityOrder = when (mode) {
+            is FacultyEditorMode.Create -> seniorityOrder?.takeIf { it > 0 }
+                ?: ((_uiState.value.allFaculty
+                    .mapNotNull {
+                        FacultyStaffProcessor.effectiveSeniorityRank(it).takeIf { rank -> rank < Int.MAX_VALUE }
+                    }
+                    .maxOrNull() ?: 0) + 1)
+            is FacultyEditorMode.Edit -> seniorityOrder?.takeIf { it > 0 } ?: mode.existing.seniorityOrder
+        }
+
         val target = base.copy(
             facultyId = base.facultyId,
             tNo = tNo.trim(),
@@ -243,7 +255,8 @@ class FacultyManagementViewModel(
             email = email.trim(),
             mobile = mobile.trim(),
             joiningDate = joiningDate.trim(),
-            status = status
+            status = status,
+            seniorityOrder = resolvedSeniorityOrder
         )
 
         viewModelScope.launch {
@@ -254,12 +267,14 @@ class FacultyManagementViewModel(
             }
             when (res) {
                 is FacultyMutationResult.Success -> {
-                    val updatedList = when (mode) {
-                        is FacultyEditorMode.Create -> _uiState.value.allFaculty + res.faculty
-                        is FacultyEditorMode.Edit -> _uiState.value.allFaculty.map {
-                            if (it.facultyId == res.faculty.facultyId) res.faculty else it
+                    val updatedList = FacultyStaffProcessor.sortFacultyBySeniority(
+                        when (mode) {
+                            is FacultyEditorMode.Create -> _uiState.value.allFaculty + res.faculty
+                            is FacultyEditorMode.Edit -> _uiState.value.allFaculty.map {
+                                if (it.facultyId == res.faculty.facultyId) res.faculty else it
+                            }
                         }
-                    }
+                    )
                     val nextPhotos = if (photoBytes != null && res.faculty.photo.isNotBlank()) {
                         _uiState.value.photoCache + (res.faculty.photo to photoBytes)
                     } else {
@@ -486,7 +501,8 @@ class FacultyManagementViewModel(
                             department = row.department.ifBlank { existing.department },
                             mobile = row.mobile.ifBlank { existing.mobile },
                             email = row.email.ifBlank { existing.email },
-                            joiningDate = row.joiningDate.ifBlank { existing.joiningDate }
+                            joiningDate = row.joiningDate.ifBlank { existing.joiningDate },
+                            seniorityOrder = row.seniorityOrder ?: existing.seniorityOrder
                         ),
                         null,
                         null,

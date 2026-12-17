@@ -21,6 +21,7 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import java.io.IOException
 import java.time.Instant
@@ -157,7 +158,10 @@ class SupabaseFacultyStaffRepository(
             coroutineScope {
                 val facultyDeferred = async {
                     supabase.from("faculty")
-                        .select()
+                        .select {
+                            order("seniority_order", Order.ASCENDING, nullsFirst = false)
+                            order("created_at", Order.ASCENDING)
+                        }
                         .decodeList<FacultyRowDto>()
                         .map { FacultyRecord.fromDto(it) }
                 }

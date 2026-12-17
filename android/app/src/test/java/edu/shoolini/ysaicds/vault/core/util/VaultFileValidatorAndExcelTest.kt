@@ -110,13 +110,24 @@ class VaultFileValidatorAndExcelTest {
                 qualification = "PhD",
                 mobile = "70185-04231",
                 joiningDate = "13.08.2010",
-                facultyType = "CSE"
+                facultyType = "CSE",
+                seniorityOrder = 2
+            ),
+            FacultyRecord(
+                facultyId = "SU1143",
+                tNo = "1",
+                srNo = "1",
+                name = "Prof. Virender Rihani",
+                designation = "Dean Engineering",
+                facultyType = "CSE",
+                seniorityOrder = 1
             )
         )
         val facXlsx = VaultExcelEngine.exportFacultyXlsx(fac)
         val parsedFac = VaultExcelEngine.parseFaculty(facXlsx, "faculty.xlsx")
-        assertEquals(1, parsedFac.size)
-        assertEquals("SU120", parsedFac.first().facultyId)
+        assertEquals(2, parsedFac.size)
+        assertEquals(listOf("SU1143", "SU120"), parsedFac.map { it.facultyId })
+        assertEquals(listOf(1, 2), parsedFac.map { it.seniorityOrder })
         assertEquals("CSE", parsedFac.first().facultyType)
 
         val staffXlsx = VaultExcelEngine.exportStaffXlsx(

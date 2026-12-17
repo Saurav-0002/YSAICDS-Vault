@@ -1,4 +1,4 @@
-import { VaultDB } from './db.js?v=46';
+import { VaultDB } from './db.js?v=47';
 import { Auth } from './auth.js?v=45';
 
 const ROLE_LABELS = {

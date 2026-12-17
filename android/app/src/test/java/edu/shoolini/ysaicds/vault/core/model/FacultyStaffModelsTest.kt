@@ -10,16 +10,58 @@ import org.junit.Test
 class FacultyStaffModelsTest {
 
     @Test
-    fun `faculty seniority sorting orders designations and joining dates accurately`() {
+    fun `faculty seniority sorting strictly preserves uploaded Excel sequence over designation joining date and name`() {
         val list = listOf(
-            FacultyRecord(facultyId = "SU300", name = "Dr. Neha Sharma", designation = "Assistant Professor", joiningDate = "2022-08-01"),
-            FacultyRecord(facultyId = "SU120", name = "Prof (Dr) Pankaj Vaidya", designation = "Professor (HOS)", joiningDate = "2010-08-13"),
-            FacultyRecord(facultyId = "SU2045", name = "Dr. Ramesh Kumar", designation = "Associate Professor", joiningDate = "2018-05-10"),
-            FacultyRecord(facultyId = "SU100", name = "Prof. Brij Bhushan", designation = "Head & Professor", joiningDate = "2015-01-10")
+            FacultyRecord(
+                facultyId = "SU0002",
+                name = "Test Appended",
+                designation = "Professor",
+                joiningDate = "2008-01-01",
+                seniorityOrder = null,
+                createdAt = "2026-12-14T19:11:18Z"
+            ),
+            FacultyRecord(
+                facultyId = "SU1104",
+                name = "Dr. Puneet Kapoor",
+                designation = "Assistant Professor",
+                joiningDate = "2024-08-01",
+                tNo = "12",
+                seniorityOrder = 12
+            ),
+            FacultyRecord(
+                facultyId = "SU1143",
+                name = "Prof. Virender Rihani",
+                designation = "Dean Engineering",
+                joiningDate = "",
+                tNo = "1",
+                seniorityOrder = 1
+            ),
+            FacultyRecord(
+                facultyId = "SU1796",
+                name = "Mr. Arsh Patial",
+                designation = "Assistant Professor",
+                joiningDate = "2025-01-10",
+                tNo = "38",
+                seniorityOrder = 38
+            ),
+            FacultyRecord(
+                facultyId = "SU089",
+                name = "Prof. Neeraj Gandotra",
+                designation = "Professor",
+                joiningDate = "2010-08-13",
+                tNo = "39",
+                seniorityOrder = 39
+            )
         )
 
         val sorted = FacultyStaffProcessor.sortFacultyBySeniority(list)
-        assertEquals(listOf("SU100", "SU120", "SU2045", "SU300"), sorted.map { it.facultyId })
+        assertEquals(listOf("SU1143", "SU1104", "SU1796", "SU089", "SU0002"), sorted.map { it.facultyId })
+
+        val filtered = FacultyStaffProcessor.filterFaculty(
+            sorted,
+            FacultyFilterCriteria(designationFilter = "Assistant Professor")
+        )
+        assertEquals(listOf("SU1104", "SU1796"), filtered.map { it.facultyId })
     }
 
     @Test

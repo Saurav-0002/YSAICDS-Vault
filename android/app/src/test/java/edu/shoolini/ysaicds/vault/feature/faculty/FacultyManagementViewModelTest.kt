@@ -157,6 +157,8 @@ class FacultyManagementViewModelTest {
         val summary = vm.uiState.value.summaryFor(created)
         assertEquals(1, summary.researchSupervisorAssignments.size)
         assertEquals(1, summary.assignedPhdScholarsCount)
+        assertEquals(3, created.seniorityOrder)
+        assertEquals(listOf("SU120", "SU200", "SU999"), vm.uiState.value.filteredFaculty.map { it.facultyId })
 
         // Remove the assignment
         vm.requestDeleteAssignment(summary.researchSupervisorAssignments.first(), admin)
@@ -174,7 +176,8 @@ class FacultyManagementViewModelTest {
                 designation = "Professor",
                 department = "CSE",
                 facultyType = "CSE",
-                email = "pankaj@shooliniuniversity.com"
+                email = "pankaj@shooliniuniversity.com",
+                seniorityOrder = 1
             ),
             FacultyRecord(
                 facultyId = "SU200",
@@ -182,7 +185,8 @@ class FacultyManagementViewModelTest {
                 designation = "Associate Professor",
                 department = "CSE",
                 facultyType = "CSE",
-                email = "anurag@shooliniuniversity.com"
+                email = "anurag@shooliniuniversity.com",
+                seniorityOrder = 2
             )
         )
         val assignmentStore = mutableListOf(
