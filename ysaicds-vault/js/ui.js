@@ -1,5 +1,5 @@
 // YSAICDS Vault - UI Render Engine
-import { VaultDB, hashPassword, sortFacultyBySeniority, parsePositiveSeniorityOrder } from './db.js?v=48';
+import { VaultDB, hashPassword, sortFacultyBySeniority, parsePositiveSeniorityOrder } from './db.js?v=49';
 import { VaultStorage } from './storage.js?v=2';
 
 function loadScript(url) {
@@ -18,8 +18,8 @@ function loadScript(url) {
     document.head.appendChild(script);
   });
 }
-import { Auth } from './auth.js?v=46';
-import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=3';
+import { Auth } from './auth.js?v=47';
+import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=4';
 import { buildAllFacultySummaries, computeFacultyStudentSummary, doesFacultyMatchSession } from './faculty-mapping.js?v=1';
 import { ExcelEngine, SCHEMAS } from './excel.js?v=23';
 import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=43';
@@ -2119,9 +2119,18 @@ export class UI {
 
   // Render Shell Structure HTML
   static renderShell(session, currentView) {
-    const isSuperAdmin = session.role === 'super_admin';
-    const canManageUsers = isSuperAdmin || session.role === 'dept_admin';
     const isStudent = session.role === 'student';
+    const canViewDashboard = Auth.hasPermission('dashboard.view');
+    const canViewStudents = Auth.hasPermission('students.view');
+    const canViewPhd = Auth.hasPermission('phd.view');
+    const canViewFaculty = Auth.hasPermission('faculty.view') || Auth.hasPermission('faculty.profile');
+    const canViewStaff = Auth.hasPermission('staff.view') || Auth.hasPermission('staff.profile');
+    const canViewVault = Auth.hasPermission('vault.view');
+    const canViewTemplates = Auth.hasPermission('templates.view');
+    const canManageUsersOrPerms = Auth.hasPermission('admin.users.manage') || Auth.hasPermission('admin.permissions.manage');
+    const canViewLogs = Auth.hasPermission('admin.logs.view');
+    const canViewSettings = Auth.hasPermission('admin.settings.view') || Auth.hasPermission('admin.settings.modify');
+    const showAdminSection = canManageUsersOrPerms || canViewLogs || canViewSettings;
 
     // Get initials for profile avatar
     const initials = session.name ? session.name.split(' ').map(n => n[0]).join('').toUpperCase() : 'U';
@@ -2147,46 +2156,64 @@ export class UI {
               </div>
             ` : `
               <div class="menu-category">Core</div>
-              <div class="menu-item ${currentView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
-                <i class="fas fa-chart-line"></i> Dashboard
-              </div>
-              <div class="menu-item ${currentView === 'ug_students' ? 'active' : ''}" data-view="ug_students">
-                <i class="fas fa-graduation-cap"></i> UG Students
-              </div>
-              <div class="menu-item ${currentView === 'pg_students' ? 'active' : ''}" data-view="pg_students">
-                <i class="fas fa-user-graduate"></i> PG Students
-              </div>
-              <div class="menu-item ${currentView === 'phd_students' || currentView.startsWith('phd_profile_') ? 'active' : ''}" data-view="phd_students">
-                <i class="fas fa-university"></i> PhD Scholars
-              </div>
-
-              <div class="menu-category">Directory</div>
-              <div class="menu-item ${currentView === 'faculty' ? 'active' : ''}" data-view="faculty">
-                <i class="fas fa-user-tie"></i> Faculty Members
-              </div>
-              <div class="menu-item ${currentView === 'staff' ? 'active' : ''}" data-view="staff">
-                <i class="fas fa-users-cog"></i> Staff Directory
-              </div>
-
-              <div class="menu-category">Documents</div>
-              <div class="menu-item ${currentView === 'documents' ? 'active' : ''}" data-view="documents">
-                <i class="fas fa-folder-open"></i> Repository
-              </div>
-              <div class="menu-item ${currentView === 'templates' ? 'active' : ''}" data-view="templates">
-                <i class="fas fa-file-contract"></i> Doc Templates
-              </div>
-
-              ${canManageUsers ? `
-                <div class="menu-category">Administration</div>
-                <div class="menu-item ${currentView === 'admin_users' ? 'active' : ''}" data-view="admin_users">
-                  <i class="fas fa-users-crown"></i> ${isSuperAdmin ? 'System Users' : 'User Accounts'}
+              ${canViewDashboard ? `
+                <div class="menu-item ${currentView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
+                  <i class="fas fa-chart-line"></i> Dashboard
                 </div>
-                ${isSuperAdmin ? `
+              ` : ''}
+              ${canViewStudents ? `
+                <div class="menu-item ${currentView === 'ug_students' ? 'active' : ''}" data-view="ug_students">
+                  <i class="fas fa-graduation-cap"></i> UG Students
+                </div>
+                <div class="menu-item ${currentView === 'pg_students' ? 'active' : ''}" data-view="pg_students">
+                  <i class="fas fa-user-graduate"></i> PG Students
+                </div>
+              ` : ''}
+              ${canViewPhd ? `
+                <div class="menu-item ${currentView === 'phd_students' || currentView.startsWith('phd_profile_') ? 'active' : ''}" data-view="phd_students">
+                  <i class="fas fa-university"></i> PhD Scholars
+                </div>
+              ` : ''}
+
+              ${(canViewFaculty || canViewStaff) ? `<div class="menu-category">Directory</div>` : ''}
+              ${canViewFaculty ? `
+                <div class="menu-item ${currentView === 'faculty' ? 'active' : ''}" data-view="faculty">
+                  <i class="fas fa-user-tie"></i> Faculty Members
+                </div>
+              ` : ''}
+              ${canViewStaff ? `
+                <div class="menu-item ${currentView === 'staff' ? 'active' : ''}" data-view="staff">
+                  <i class="fas fa-users-cog"></i> Staff Directory
+                </div>
+              ` : ''}
+
+              ${(canViewVault || canViewTemplates) ? `<div class="menu-category">Documents</div>` : ''}
+              ${canViewVault ? `
+                <div class="menu-item ${currentView === 'documents' ? 'active' : ''}" data-view="documents">
+                  <i class="fas fa-folder-open"></i> Repository
+                </div>
+              ` : ''}
+              ${canViewTemplates ? `
+                <div class="menu-item ${currentView === 'templates' ? 'active' : ''}" data-view="templates">
+                  <i class="fas fa-file-contract"></i> Doc Templates
+                </div>
+              ` : ''}
+
+              ${showAdminSection ? `
+                <div class="menu-category">Administration</div>
+                ${canManageUsersOrPerms ? `
+                  <div class="menu-item ${currentView === 'admin_users' ? 'active' : ''}" data-view="admin_users">
+                    <i class="fas fa-users-crown"></i> ${Auth.hasPermission('admin.permissions.manage') ? 'Users & Permissions' : 'User Accounts'}
+                  </div>
+                ` : ''}
+                ${canViewLogs ? `
                   <div class="menu-item ${currentView === 'admin_logs' ? 'active' : ''}" data-view="admin_logs">
                     <i class="fas fa-history"></i> Audit Logs
                   </div>
+                ` : ''}
+                ${canViewSettings ? `
                   <div class="menu-item ${currentView === 'admin_backups' ? 'active' : ''}" data-view="admin_backups">
-                    <i class="fas fa-download"></i> Backup & Restore
+                    <i class="fas fa-download"></i> Settings & Backup
                   </div>
                 ` : ''}
               ` : ''}
@@ -2348,6 +2375,7 @@ export class UI {
           </div>
 
           <!-- Counter Cards Grid -->
+          ${Auth.hasPermission('dashboard.stats') ? `
           <div class="dashboard-grid">
             <div class="widget-card">
               <div class="widget-info">
@@ -2370,7 +2398,7 @@ export class UI {
               </div>
               <div class="widget-icon secondary"><i class="fas fa-university" style="color: var(--secondary);"></i></div>
             </div>
-            <div class="widget-card" style="cursor: pointer;" onclick="window.appController ? window.appController.navigateTo('faculty') : app.navigateTo('faculty')">
+            <div class="widget-card" ${Auth.hasPermission('dashboard.quick_nav') ? `style="cursor: pointer;" onclick="window.appController ? window.appController.navigateTo('faculty') : app.navigateTo('faculty')"` : ''}>
               <div class="widget-info">
                 <span class="widget-title">Faculty</span>
                 <span class="widget-value">${faculty.length}</span>
@@ -2392,9 +2420,11 @@ export class UI {
               <div class="widget-icon danger"><i class="fas fa-file-invoice"></i></div>
             </div>
           </div>
+          ` : ''}
 
           <!-- Interactive Content Grid -->
           <div class="flex flex-wrap gap-3" style="margin-bottom: 2rem;">
+            ${Auth.hasPermission('dashboard.reports') ? `
             <!-- Column 1: Charts & NOCs -->
             <div class="flex-column gap-3" style="flex: 1.2; min-width: 320px;">
               <!-- Student Distribution Custom Chart -->
@@ -2501,6 +2531,7 @@ export class UI {
                 </div>
               </div>
             </div>
+            ` : ''}
 
             <!-- Column 2: Notices, Tasks & Logs -->
             <div class="flex-column gap-3" style="flex: 1.5; min-width: 320px;">
@@ -2596,13 +2627,17 @@ export class UI {
                 <p class="text-muted" style="font-size: 0.85rem; margin-top: 0.25rem;">Monitor student registration profiles and issue No Objection Certificates (NOCs).</p>
               </div>
               <div class="flex gap-2">
-                ${Auth.hasPermission('edit_students') ? `
+                ${Auth.hasPermission('students.import') ? `
                   <button id="import-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-excel" style="color: #107c41;"></i> Excel Import
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('students.export') ? `
                   <button id="export-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-export"></i> Excel Export
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('students.add') ? `
                   <button id="add-student-btn" class="btn btn-primary">
                     <i class="fas fa-user-plus"></i> Add Student
                   </button>
@@ -2686,22 +2721,30 @@ export class UI {
                 <p class="text-muted" style="font-size: 0.85rem; margin-top: 0.25rem;">Comprehensive registration profiles, supervisors, RAC panels, coursework milestones, and folder archives.</p>
               </div>
               <div class="flex gap-2">
-                <button id="phd-templates-nav-btn" class="btn btn-secondary">
-                  <i class="fas fa-file-contract"></i> Document Templates
-                </button>
-                <button id="phd-smart-upload-btn" class="btn btn-secondary" style="background: linear-gradient(135deg, rgba(46, 211, 183, 0.15), rgba(26, 186, 255, 0.15)); border: 1.5px solid var(--primary); color: var(--primary); font-weight: 600;">
-                  <i class="fas fa-wand-magic-sparkles"></i> Smart Document Ingest
-                </button>
-                <button id="phd-bulk-upload-btn" class="btn btn-secondary" style="background: linear-gradient(135deg, rgba(147, 51, 234, 0.15), rgba(79, 70, 229, 0.15)); border: 1.5px solid #9333ea; color: #9333ea; font-weight: 600;">
-                  <i class="fas fa-layer-group"></i> Bulk Document Upload
-                </button>
-                ${Auth.hasPermission('edit_students') ? `
+                ${Auth.hasPermission('templates.view') ? `
+                  <button id="phd-templates-nav-btn" class="btn btn-secondary">
+                    <i class="fas fa-file-contract"></i> Document Templates
+                  </button>
+                ` : ''}
+                ${Auth.hasPermission('phd.docs.upload') ? `
+                  <button id="phd-smart-upload-btn" class="btn btn-secondary" style="background: linear-gradient(135deg, rgba(46, 211, 183, 0.15), rgba(26, 186, 255, 0.15)); border: 1.5px solid var(--primary); color: var(--primary); font-weight: 600;">
+                    <i class="fas fa-wand-magic-sparkles"></i> Smart Document Ingest
+                  </button>
+                  <button id="phd-bulk-upload-btn" class="btn btn-secondary" style="background: linear-gradient(135deg, rgba(147, 51, 234, 0.15), rgba(79, 70, 229, 0.15)); border: 1.5px solid #9333ea; color: #9333ea; font-weight: 600;">
+                    <i class="fas fa-layer-group"></i> Bulk Document Upload
+                  </button>
+                ` : ''}
+                ${Auth.hasPermission('students.import') || Auth.hasPermission('phd.add') ? `
                   <button id="import-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-excel" style="color: #107c41;"></i> Excel Import
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('phd.export') ? `
                   <button id="export-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-export"></i> Excel Export
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('phd.add') ? `
                   <button id="add-phd-btn" class="btn btn-primary">
                     <i class="fas fa-user-plus"></i> Add PhD Scholar
                   </button>
@@ -2817,7 +2860,7 @@ export class UI {
 
               <!-- Pass-Out Management Action -->
               <div class="flex align-center gap-2">
-                ${Auth.hasPermission('edit_students') ? `
+                ${Auth.hasPermission('phd.edit') ? `
                   ${(p.status === 'completed' || p.status === 'passed_out') ? `
                     <button id="revert-passout-btn" class="btn btn-outline-secondary btn-sm" style="font-weight: 600;">
                       <i class="fas fa-rotate-left"></i> Revert to Present Students
@@ -2842,12 +2885,16 @@ export class UI {
               <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'dates' ? 'btn-primary' : ''}" data-tab="dates">
                 <i class="fas fa-calendar-alt"></i> Timeline & Exams
               </button>
-              <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'progress' ? 'btn-primary' : ''}" data-tab="progress">
-                <i class="fas fa-chart-line-up"></i> Progress Reports (${p.progressReports ? p.progressReports.length : 0})
-              </button>
-              <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'vault' ? 'btn-primary' : ''}" data-tab="vault">
-                <i class="fas fa-vault"></i> Student Vault
-              </button>
+              ${Auth.hasPermission('phd.progress.view') ? `
+                <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'progress' ? 'btn-primary' : ''}" data-tab="progress">
+                  <i class="fas fa-chart-line-up"></i> Progress Reports (${p.progressReports ? p.progressReports.length : 0})
+                </button>
+              ` : ''}
+              ${Auth.hasPermission('phd.vault.view') ? `
+                <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'vault' ? 'btn-primary' : ''}" data-tab="vault">
+                  <i class="fas fa-vault"></i> Student Vault
+                </button>
+              ` : ''}
             </div>
 
             <!-- Tab Content Mounts -->
@@ -2873,13 +2920,17 @@ export class UI {
                 </p>
               </div>
               <div class="flex gap-2">
-                ${Auth.hasPermission('edit_faculty') ? `
+                ${Auth.hasPermission('faculty.import') ? `
                   <button id="import-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-excel" style="color: #107c41;"></i> Excel Import
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('faculty.export') ? `
                   <button id="export-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-export"></i> Excel Export
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('faculty.add') ? `
                   <button id="add-faculty-btn" class="btn btn-primary">
                     <i class="fas fa-plus"></i> Add Faculty
                   </button>
@@ -2931,13 +2982,17 @@ export class UI {
                 <p class="text-muted" style="font-size: 0.85rem; margin-top: 0.25rem;">Maintain department office administrative records, designations, and document archives.</p>
               </div>
               <div class="flex gap-2">
-                ${Auth.hasPermission('edit_staff') ? `
+                ${Auth.hasPermission('staff.import') ? `
                   <button id="import-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-excel" style="color: #107c41;"></i> Excel Import
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('staff.export') ? `
                   <button id="export-excel-btn" class="btn btn-secondary">
                     <i class="fas fa-file-export"></i> Excel Export
                   </button>
+                ` : ''}
+                ${Auth.hasPermission('staff.add') ? `
                   <button id="add-staff-btn" class="btn btn-primary">
                     <i class="fas fa-plus"></i> Add Staff Member
                   </button>
@@ -2986,7 +3041,7 @@ export class UI {
                 <h3 class="panel-title">Department Document Repository</h3>
                 <p class="text-muted" style="font-size: 0.85rem; margin-top: 0.25rem;">Digitally archive official letters, circulars, meeting minutes, and office orders with secure versioning.</p>
               </div>
-              ${Auth.hasPermission('upload_documents') ? `
+              ${Auth.hasPermission('vault.upload') ? `
                 <button id="upload-dept-doc-btn" class="btn btn-primary">
                   <i class="fas fa-cloud-upload-alt"></i> Upload Document
                 </button>
@@ -3888,7 +3943,7 @@ export class UI {
 
   // Render a specific sub-tab HTML inside the PhD Scholar Detail Panel
   static renderPhdTab(p, tab) {
-    const editPermitted = Auth.hasPermission('edit_students');
+    const editPermitted = Auth.hasPermission('phd.edit') || Auth.hasPermission('phd.docs.upload');
     
     // Helper to get vault document record across all slots and fallbacks
     const hasDocPayload = (d) => !!(d && (d.fileBase64 || d.file || (typeof d === 'string' && d.trim().length > 0)));
@@ -4974,10 +5029,12 @@ export class UI {
             <button class="btn btn-secondary btn-sm manage-noc-btn" data-id="${s.regNo}">
               <i class="fas fa-file-invoice"></i> NOC
             </button>
-            ${Auth.hasPermission('edit_students') ? `
+            ${Auth.hasPermission('students.edit') ? `
               <button class="btn btn-secondary btn-sm edit-student-btn" data-id="${s.regNo}">
                 <i class="fas fa-edit"></i>
               </button>
+            ` : ''}
+            ${Auth.hasPermission('students.delete') ? `
               <button class="btn btn-danger btn-sm delete-student-btn" data-id="${s.regNo}">
                 <i class="fas fa-trash-alt"></i>
               </button>
@@ -5008,14 +5065,18 @@ export class UI {
               <button class="btn btn-secondary btn-sm" onclick="window.viewDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Show Document" style="padding: 0.3rem 0.45rem; min-width: 28px;">
                 <i class="fas fa-eye"></i>
               </button>
-              <button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print Document" style="padding: 0.3rem 0.45rem; min-width: 28px;">
-                <i class="fas fa-print"></i>
-              </button>
-              <button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download Document" style="padding: 0.3rem 0.45rem; min-width: 28px;">
-                <i class="fas fa-download"></i>
-              </button>
+              ${Auth.hasPermission('vault.print') ? `
+                <button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print Document" style="padding: 0.3rem 0.45rem; min-width: 28px;">
+                  <i class="fas fa-print"></i>
+                </button>
+              ` : ''}
+              ${Auth.hasPermission('vault.download') ? `
+                <button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download Document" style="padding: 0.3rem 0.45rem; min-width: 28px;">
+                  <i class="fas fa-download"></i>
+                </button>
+              ` : ''}
             ` : '-'}
-            ${Auth.hasPermission('upload_documents') ? `
+            ${Auth.hasPermission('vault.delete') ? `
               <button class="btn btn-danger btn-sm delete-dept-doc-btn" data-id="${d.docId}" style="padding: 0.3rem 0.45rem; min-width: 28px; margin-left: 0.5rem;">
                 <i class="fas fa-trash-alt"></i>
               </button>
@@ -6220,23 +6281,29 @@ export class UI {
                       <button class="btn btn-primary btn-sm view-phd-profile-btn" data-id="${p.regNo}" style="flex: 1; justify-content: center;">
                         <i class="fas fa-folder-open"></i> Profile
                       </button>
-                      ${Auth.hasPermission('edit_students') ? `
+                      ${Auth.hasPermission('phd.edit') || Auth.hasPermission('phd.delete') ? `
                         ${activeTab === 'active' ? `
-                          <button class="btn btn-secondary btn-sm edit-phd-btn" data-id="${p.regNo}" title="Edit Profile">
-                            <i class="fas fa-edit"></i>
-                          </button>
-                          <button class="btn btn-danger btn-sm archive-phd-btn" data-id="${p.regNo}" title="Archive Scholar">
-                            <i class="fas fa-archive"></i>
-                          </button>
+                          ${Auth.hasPermission('phd.edit') ? `
+                            <button class="btn btn-secondary btn-sm edit-phd-btn" data-id="${p.regNo}" title="Edit Profile">
+                              <i class="fas fa-edit"></i>
+                            </button>
+                          ` : ''}
+                          ${Auth.hasPermission('phd.delete') ? `
+                            <button class="btn btn-danger btn-sm archive-phd-btn" data-id="${p.regNo}" title="Archive Scholar">
+                              <i class="fas fa-archive"></i>
+                            </button>
+                          ` : ''}
                         ` : `
                           ${session && session.role === 'super_admin' ? `
                             <button class="btn btn-success btn-sm restore-phd-btn" data-id="${p.regNo}" title="Restore Scholar">
                               <i class="fas fa-undo"></i>
                             </button>
                           ` : ''}
-                          <button class="btn btn-danger btn-sm permanent-delete-phd-btn" data-id="${p.regNo}" title="Permanently Delete">
-                            <i class="fas fa-trash-alt"></i>
-                          </button>
+                          ${Auth.hasPermission('phd.delete') ? `
+                            <button class="btn btn-danger btn-sm permanent-delete-phd-btn" data-id="${p.regNo}" title="Permanently Delete">
+                              <i class="fas fa-trash-alt"></i>
+                            </button>
+                          ` : ''}
                         `}
                       ` : ''}
                     </div>
@@ -6315,23 +6382,29 @@ export class UI {
                             <button class="btn btn-primary btn-sm view-phd-profile-btn" data-id="${p.regNo}">
                               <i class="fas fa-folder-open"></i> Profile
                             </button>
-                            ${Auth.hasPermission('edit_students') ? `
+                            ${Auth.hasPermission('phd.edit') || Auth.hasPermission('phd.delete') ? `
                               ${activeTab === 'active' ? `
-                                <button class="btn btn-secondary btn-sm edit-phd-btn" data-id="${p.regNo}">
-                                  <i class="fas fa-edit"></i>
-                                </button>
-                                <button class="btn btn-danger btn-sm archive-phd-btn" data-id="${p.regNo}">
-                                  <i class="fas fa-archive"></i>
-                                </button>
+                                ${Auth.hasPermission('phd.edit') ? `
+                                  <button class="btn btn-secondary btn-sm edit-phd-btn" data-id="${p.regNo}">
+                                    <i class="fas fa-edit"></i>
+                                  </button>
+                                ` : ''}
+                                ${Auth.hasPermission('phd.delete') ? `
+                                  <button class="btn btn-danger btn-sm archive-phd-btn" data-id="${p.regNo}">
+                                    <i class="fas fa-archive"></i>
+                                  </button>
+                                ` : ''}
                               ` : `
                                 ${session && session.role === 'super_admin' ? `
                                   <button class="btn btn-success btn-sm restore-phd-btn" data-id="${p.regNo}">
                                     <i class="fas fa-undo"></i>
                                   </button>
                                 ` : ''}
-                                <button class="btn btn-danger btn-sm permanent-delete-phd-btn" data-id="${p.regNo}">
-                                  <i class="fas fa-trash-alt"></i>
-                                </button>
+                                ${Auth.hasPermission('phd.delete') ? `
+                                  <button class="btn btn-danger btn-sm permanent-delete-phd-btn" data-id="${p.regNo}">
+                                    <i class="fas fa-trash-alt"></i>
+                                  </button>
+                                ` : ''}
                               `}
                             ` : ''}
                           </div>
@@ -8714,7 +8787,7 @@ export class UI {
                 </div>
               </div>
               <div class="flex gap-2">
-                ${Auth.hasPermission('edit_faculty') ? `
+                ${Auth.hasPermission('faculty.edit') ? `
                   <button type="button" id="fp-open-assign-btn" class="btn btn-primary btn-sm">
                     <i class="fas fa-user-graduate"></i> Manage Assignments
                   </button>
@@ -9017,7 +9090,7 @@ export class UI {
           btn.onclick = async () => {
             const facId = btn.getAttribute('data-id');
             const f = await VaultDB.get('faculty', facId);
-            const editPermitted = Auth.hasPermission('edit_faculty');
+            const editPermitted = Auth.hasPermission('faculty.docs.upload') || Auth.hasPermission('faculty.edit');
 
             const docs = f.documents || [];
 
@@ -9351,19 +9424,21 @@ export class UI {
                         <button class="btn btn-primary btn-sm view-faculty-profile" data-id="${f.facultyId}" title="View Faculty Profile & Assigned Students">
                           <i class="fas fa-id-badge"></i> Profile (${summary.totalCount})
                         </button>
-                        <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
-                          <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
-                        </button>
-                        ${Auth.hasPermission('edit_faculty') ? `
+                        ${Auth.hasPermission('faculty.docs.download') || Auth.hasPermission('faculty.docs.upload') ? `
+                          <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
+                            <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
+                          </button>
+                        ` : ''}
+                        ${Auth.hasPermission('faculty.edit') ? `
                           <button class="btn btn-secondary btn-sm manage-faculty-assignments" data-id="${f.facultyId}" title="Map Assigned Students">
                             <i class="fas fa-user-graduate"></i> Map
                           </button>
                         ` : ''}
                       </div>
-                      ${Auth.hasPermission('edit_faculty') ? `
+                      ${Auth.hasPermission('faculty.edit') || Auth.hasPermission('faculty.delete') ? `
                         <div class="flex gap-1">
-                          <button class="btn btn-secondary btn-sm edit-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-edit"></i></button>
-                          <button class="btn btn-danger btn-sm delete-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-trash"></i></button>
+                          ${Auth.hasPermission('faculty.edit') ? `<button class="btn btn-secondary btn-sm edit-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-edit"></i></button>` : ''}
+                          ${Auth.hasPermission('faculty.delete') ? `<button class="btn btn-danger btn-sm delete-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-trash"></i></button>` : ''}
                         </div>
                       ` : ''}
                     </div>
@@ -9465,11 +9540,13 @@ export class UI {
                             <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
                               <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
                             </button>
-                            ${Auth.hasPermission('edit_faculty') ? `
+                            ${Auth.hasPermission('faculty.edit') ? `
                               <button class="btn btn-secondary btn-sm manage-faculty-assignments" data-id="${f.facultyId}" title="Map Assigned Students">
                                 <i class="fas fa-user-graduate"></i> Map
                               </button>
                               <button class="btn btn-secondary btn-sm edit-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-edit"></i></button>
+                            ` : ''}
+                            ${Auth.hasPermission('faculty.delete') ? `
                               <button class="btn btn-danger btn-sm delete-faculty-btn" data-id="${f.facultyId}"><i class="fas fa-trash-alt"></i></button>
                             ` : ''}
                           </div>
@@ -9831,7 +9908,7 @@ export class UI {
           btn.onclick = async () => {
             const staffId = btn.getAttribute('data-id');
             const s = await VaultDB.get('staff', staffId);
-            const editPermitted = Auth.hasPermission('edit_staff');
+            const editPermitted = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.upload');
 
             const docs = s.documents || [];
 
@@ -9969,10 +10046,10 @@ export class UI {
                       <button class="btn btn-secondary btn-sm manage-staff-docs" data-id="${s.staffId}">
                         <i class="fas fa-file-invoice"></i> Docs (${s.documents ? s.documents.length : 0})
                       </button>
-                      ${Auth.hasPermission('edit_staff') ? `
+                      ${Auth.hasPermission('staff.edit') || Auth.hasPermission('staff.delete') ? `
                         <div class="flex gap-1">
-                          <button class="btn btn-secondary btn-sm edit-staff-btn" data-id="${s.staffId}"><i class="fas fa-edit"></i></button>
-                          <button class="btn btn-danger btn-sm delete-staff-btn" data-id="${s.staffId}"><i class="fas fa-trash"></i></button>
+                          ${Auth.hasPermission('staff.edit') ? `<button class="btn btn-secondary btn-sm edit-staff-btn" data-id="${s.staffId}"><i class="fas fa-edit"></i></button>` : ''}
+                          ${Auth.hasPermission('staff.delete') ? `<button class="btn btn-danger btn-sm delete-staff-btn" data-id="${s.staffId}"><i class="fas fa-trash"></i></button>` : ''}
                         </div>
                       ` : ''}
                     </div>
@@ -10043,8 +10120,10 @@ export class UI {
                             <button class="btn btn-secondary btn-sm manage-staff-docs" data-id="${s.staffId}">
                               <i class="fas fa-file-invoice"></i> Docs (${s.documents ? s.documents.length : 0})
                             </button>
-                            ${Auth.hasPermission('edit_staff') ? `
+                            ${Auth.hasPermission('staff.edit') ? `
                               <button class="btn btn-secondary btn-sm edit-staff-btn" data-id="${s.staffId}"><i class="fas fa-edit"></i></button>
+                            ` : ''}
+                            ${Auth.hasPermission('staff.delete') ? `
                               <button class="btn btn-danger btn-sm delete-staff-btn" data-id="${s.staffId}"><i class="fas fa-trash-alt"></i></button>
                             ` : ''}
                           </div>
@@ -10278,7 +10357,7 @@ export class UI {
         btn.onclick = async () => {
           const staffId = btn.getAttribute('data-id');
           const s = await VaultDB.get('staff', staffId);
-          const editPermitted = Auth.hasPermission('edit_staff');
+          const editPermitted = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.upload');
 
           const docs = s.documents || [];
 
@@ -11340,7 +11419,7 @@ export class UI {
                     <button class="btn btn-secondary btn-sm template-history-btn" data-id="${t.templateId}" title="Version History">
                       <i class="fas fa-history"></i>
                     </button>
-                    ${Auth.hasPermission('edit_students') ? `
+                    ${Auth.hasPermission('templates.delete') ? `
                       <button class="btn btn-danger btn-sm delete-template-btn" data-id="${t.templateId}" title="Delete Template">
                         <i class="fas fa-trash-alt"></i>
                       </button>
@@ -11395,7 +11474,7 @@ export class UI {
                           <button class="btn btn-secondary btn-sm template-history-btn" data-id="${t.templateId}">
                             <i class="fas fa-history"></i> Logs
                           </button>
-                          ${Auth.hasPermission('edit_students') ? `
+                          ${Auth.hasPermission('templates.delete') ? `
                             <button class="btn btn-danger btn-sm delete-template-btn" data-id="${t.templateId}">
                               <i class="fas fa-trash-alt"></i>
                             </button>

@@ -142,9 +142,9 @@ fun VaultMainShell(
     val userMgmtState by userManagementViewModel.uiState.collectAsState()
     val studentPortalState by studentPortalViewModel.uiState.collectAsState()
 
-    val visibleDestinations = RoleNavigationPolicy.visibleDestinations(session.role)
-    val bottomDestinations = RoleNavigationPolicy.bottomBarDestinations(session.role)
-    val defaultDestination = RoleNavigationPolicy.defaultDestinationFor(session.role)
+    val visibleDestinations = RoleNavigationPolicy.visibleDestinations(session)
+    val bottomDestinations = RoleNavigationPolicy.bottomBarDestinations(session)
+    val defaultDestination = RoleNavigationPolicy.defaultDestinationFor(session)
 
     var currentRoute by rememberSaveable(session.userId) {
         mutableStateOf(defaultDestination.route)
@@ -178,7 +178,7 @@ fun VaultMainShell(
 
     fun navigateTo(destination: VaultDestination) {
         onUserInteraction()
-        currentRoute = if (RoleNavigationPolicy.canAccess(session.role, destination)) {
+        currentRoute = if (RoleNavigationPolicy.canAccess(session, destination)) {
             destination.route
         } else {
             defaultDestination.route
@@ -254,7 +254,7 @@ fun VaultMainShell(
                         }
                     }
 
-                    if (session.role.canAccessDirectoryModules) {
+                    if (session.canAccessDirectoryModules) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                         Text(
@@ -294,9 +294,9 @@ fun VaultMainShell(
                             },
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                         )
-                        if (session.role.canViewSystemLogs) {
+                        if (session.canViewLogs) {
                             NavigationDrawerItem(
-                                label = { Text("Activity Logs (Super Admin)") },
+                                label = { Text("Activity Logs") },
                                 selected = false,
                                 icon = { Icon(Icons.Outlined.History, contentDescription = null) },
                                 onClick = {
@@ -363,7 +363,7 @@ fun VaultMainShell(
                         }
                     },
                     actions = {
-                        if (session.role.canAccessDirectoryModules) {
+                        if (session.canAccessDirectoryModules) {
                             IconButton(onClick = {
                                 onUserInteraction()
                                 operationsViewModel.openGlobalSearch(session)

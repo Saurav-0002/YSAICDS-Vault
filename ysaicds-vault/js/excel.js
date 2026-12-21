@@ -1,5 +1,5 @@
 // YSAICDS Vault - Reusable Excel Import & Export Engine
-import { VaultDB, sortFacultyBySeniority } from './db.js?v=48';
+import { VaultDB, sortFacultyBySeniority } from './db.js?v=49';
 
 function loadScript(url) {
   return new Promise((resolve, reject) => {

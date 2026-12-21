@@ -1,8 +1,8 @@
 // YSAICDS Vault - Application Controller & Router
-import { VaultDB } from './db.js?v=48';
-import { Auth } from './auth.js?v=46';
-import { UI } from './ui.js?v=50';
-import { openForgotPasswordModal, openChangePasswordModal, openAboutAppModal } from './user-management.js?v=3';
+import { VaultDB } from './db.js?v=49';
+import { Auth } from './auth.js?v=47';
+import { UI } from './ui.js?v=51';
+import { openForgotPasswordModal, openChangePasswordModal, openAboutAppModal } from './user-management.js?v=4';
 
 class App {
   constructor() {
@@ -154,17 +154,58 @@ class App {
       viewName = 'student_portal';
     }
 
-    // Verify RBAC access for viewName
+    // Verify RBAC + Granular Permissions for viewName
     let hasAccess = true;
-    if (viewName === 'admin_users') {
-      hasAccess = Auth.hasPermission('manage_system_users') || Auth.hasPermission('manage_department_users');
-    } else if (['admin_logs', 'admin_backups'].includes(viewName)) {
-      hasAccess = Auth.hasPermission('manage_system_users');
+    if (viewName === 'dashboard') {
+      hasAccess = Auth.hasPermission('dashboard.view');
+    } else if (viewName === 'ug_students' || viewName === 'pg_students') {
+      hasAccess = Auth.hasPermission('students.view');
+    } else if (viewName === 'phd_students') {
+      hasAccess = Auth.hasPermission('phd.view');
+    } else if (viewName.startsWith('phd_profile_')) {
+      hasAccess = Auth.hasPermission('phd.profile') || Auth.hasPermission('phd.view');
+    } else if (viewName === 'faculty') {
+      hasAccess = Auth.hasPermission('faculty.view') || Auth.hasPermission('faculty.profile');
+    } else if (viewName === 'staff') {
+      hasAccess = Auth.hasPermission('staff.view') || Auth.hasPermission('staff.profile');
+    } else if (viewName === 'documents') {
+      hasAccess = Auth.hasPermission('vault.view');
+    } else if (viewName === 'templates' || viewName === 'templates_detail') {
+      hasAccess = Auth.hasPermission('templates.view');
+    } else if (viewName === 'admin_users') {
+      hasAccess = Auth.hasPermission('admin.users.manage') || Auth.hasPermission('admin.permissions.manage');
+    } else if (viewName === 'admin_logs') {
+      hasAccess = Auth.hasPermission('admin.logs.view');
+    } else if (viewName === 'admin_backups') {
+      hasAccess = Auth.hasPermission('admin.settings.view') || Auth.hasPermission('admin.settings.modify');
     }
-    
+
     if (!hasAccess) {
-      this.showToast('Access Denied: You do not have permission to view this page.', 'danger');
-      this.navigateTo('dashboard');
+      const contentArea = document.getElementById('content-area');
+      const fallbackOrder = [
+        ['dashboard', Auth.hasPermission('dashboard.view')],
+        ['ug_students', Auth.hasPermission('students.view')],
+        ['pg_students', Auth.hasPermission('students.view')],
+        ['phd_students', Auth.hasPermission('phd.view')],
+        ['faculty', Auth.hasPermission('faculty.view')],
+        ['staff', Auth.hasPermission('staff.view')],
+        ['documents', Auth.hasPermission('vault.view')],
+        ['templates', Auth.hasPermission('templates.view')],
+        ['admin_users', Auth.hasPermission('admin.users.manage') || Auth.hasPermission('admin.permissions.manage')],
+      ];
+      const nextAuthorized = fallbackOrder.find(([name, ok]) => ok && name !== viewName);
+      this.showToast('Access Denied: You do not have permission to view this section.', 'danger');
+      if (nextAuthorized) {
+        this.navigateTo(nextAuthorized[0]);
+      } else if (contentArea) {
+        contentArea.innerHTML = `
+          <div class="panel text-center p-5">
+            <i class="fas fa-lock text-danger" style="font-size: 3rem; margin-bottom: 1rem;"></i>
+            <h3>Restricted Access</h3>
+            <p class="text-muted">Your account does not currently have module permissions enabled. Please contact the Super Admin.</p>
+          </div>
+        `;
+      }
       return;
     }
 

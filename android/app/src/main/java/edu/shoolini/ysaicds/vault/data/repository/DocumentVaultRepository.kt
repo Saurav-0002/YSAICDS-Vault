@@ -198,10 +198,10 @@ class SupabaseDocumentVaultRepository(
         fileBytes: ByteArray,
         session: UserSession
     ): DocumentUploadResult {
-        if (!session.role.canUploadDocuments) {
+        if (!session.canUploadVaultDocs) {
             return DocumentUploadResult.Error(
                 isNetwork = false,
-                message = "Access denied: Read-only users cannot upload documents."
+                message = "Access denied: Your account does not have permission to upload documents to the Vault."
             )
         }
 
@@ -360,10 +360,10 @@ class SupabaseDocumentVaultRepository(
     }
 
     override suspend fun deleteDocument(doc: VaultDocumentRecord, session: UserSession): DirectoryDeleteResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canDeleteVaultDocs) {
             return DirectoryDeleteResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can delete repository documents."
+                message = "Access denied: You do not have permission to delete repository documents."
             )
         }
         if (!doc.canDeleteFromRepository) {

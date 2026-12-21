@@ -33,6 +33,7 @@ class LoginViewModel(
 
     private var lastInteractionMs: Long = timeProvider()
     private var inactivityJob: Job? = null
+    private var permissionSyncJob: Job? = null
 
     init {
         observeAuthSessionEvents()
@@ -143,6 +144,7 @@ class LoginViewModel(
                 is AuthResult.Success -> {
                     lastInteractionMs = timeProvider()
                     startInactivityTicker()
+                    startPermissionSyncTicker()
                     _uiState.update {
                         it.copy(
                             isRestoringSession = false,
@@ -157,6 +159,7 @@ class LoginViewModel(
                 }
                 is AuthResult.Unauthenticated -> {
                     stopInactivityTicker()
+                    stopPermissionSyncTicker()
                     _uiState.update {
                         it.copy(
                             isRestoringSession = false,
@@ -167,6 +170,7 @@ class LoginViewModel(
                 }
                 is AuthResult.SessionExpired -> {
                     stopInactivityTicker()
+                    stopPermissionSyncTicker()
                     _uiState.update {
                         it.copy(
                             isRestoringSession = false,
@@ -179,6 +183,7 @@ class LoginViewModel(
                 }
                 is AuthResult.Error -> {
                     stopInactivityTicker()
+                    stopPermissionSyncTicker()
                     _uiState.update {
                         it.copy(
                             isRestoringSession = false,
@@ -237,6 +242,7 @@ class LoginViewModel(
                 is AuthResult.Success -> {
                     lastInteractionMs = timeProvider()
                     startInactivityTicker()
+                    startPermissionSyncTicker()
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -285,6 +291,7 @@ class LoginViewModel(
 
     fun logout() {
         stopInactivityTicker()
+        stopPermissionSyncTicker()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, errorType = null) }
             authRepository.logout()
@@ -398,8 +405,56 @@ class LoginViewModel(
         inactivityJob = null
     }
 
+    private fun startPermissionSyncTicker() {
+        if (!enableInactivityTicker) return
+        stopPermissionSyncTicker()
+        permissionSyncJob = viewModelScope.launch {
+            while (true) {
+                delay(PERMISSION_SYNC_INTERVAL_MS)
+                val current = _uiState.value.session ?: break
+                when (val result = authRepository.validateActiveSession()) {
+                    is AuthResult.Success -> {
+                        val next = result.session
+                        if (next.permissions != current.permissions ||
+                            next.role != current.role ||
+                            next.permissionsUpdatedAt != current.permissionsUpdatedAt
+                        ) {
+                            _uiState.update {
+                                it.copy(
+                                    session = next,
+                                    statusNotice = "Access permissions synchronized from server."
+                                )
+                            }
+                        }
+                    }
+                    is AuthResult.Error -> {
+                        if (result.type == AuthErrorType.ACCOUNT_INACTIVE) {
+                            stopInactivityTicker()
+                            _uiState.update {
+                                it.copy(
+                                    session = null,
+                                    password = "",
+                                    errorType = result.type,
+                                    errorMessage = result.message
+                                )
+                            }
+                            break
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    private fun stopPermissionSyncTicker() {
+        permissionSyncJob?.cancel()
+        permissionSyncJob = null
+    }
+
     private fun handleInactivityExpiry() {
         stopInactivityTicker()
+        stopPermissionSyncTicker()
         viewModelScope.launch {
             authRepository.logout()
             _uiState.update {
@@ -415,12 +470,14 @@ class LoginViewModel(
 
     override fun onCleared() {
         stopInactivityTicker()
+        stopPermissionSyncTicker()
         super.onCleared()
     }
 
     companion object {
         const val DEFAULT_INACTIVITY_TIMEOUT_MS: Long = 15L * 60L * 1000L
         private const val INACTIVITY_POLL_INTERVAL_MS: Long = 30L * 1000L
+        private const val PERMISSION_SYNC_INTERVAL_MS: Long = 25L * 1000L
 
         val Factory: ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

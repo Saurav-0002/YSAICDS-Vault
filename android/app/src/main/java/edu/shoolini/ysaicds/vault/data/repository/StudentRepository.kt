@@ -99,10 +99,10 @@ class SupabaseStudentRepository(
         student: StudentRecord,
         session: UserSession
     ): StudentMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canAddStudents) {
             return StudentMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can add students."
+                message = "Access denied: Your account does not have permission to add students."
             )
         }
 
@@ -147,10 +147,10 @@ class SupabaseStudentRepository(
         student: StudentRecord,
         session: UserSession
     ): StudentMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canEditStudents) {
             return StudentMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can edit students."
+                message = "Access denied: Your account does not have permission to edit students."
             )
         }
 
@@ -204,10 +204,10 @@ class SupabaseStudentRepository(
         newStatus: StudentStatus,
         session: UserSession
     ): StudentMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canEditStudents) {
             return StudentMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can change student status."
+                message = "Access denied: Your account does not have permission to change student status."
             )
         }
 
@@ -257,10 +257,10 @@ class SupabaseStudentRepository(
         category: StudentCategory,
         session: UserSession
     ): StudentDeleteResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canDeleteStudents) {
             return StudentDeleteResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can delete students."
+                message = "Access denied: Your account does not have permission to delete students."
             )
         }
 

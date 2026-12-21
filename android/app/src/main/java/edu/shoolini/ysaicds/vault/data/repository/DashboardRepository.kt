@@ -69,7 +69,7 @@ class SupabaseDashboardRepository(
                     }
                 }
                 val logsDeferred = async {
-                    if (session.role.canViewSystemLogs) {
+                    if (session.canViewLogs) {
                         runCatching {
                             supabase.from("activity_logs")
                                 .select(Columns.list("id", "user_name", "action", "details", "created_at")) {
@@ -97,7 +97,8 @@ class SupabaseDashboardRepository(
                     assignments = assignmentsDeferred.await(),
                     logs = logsDeferred.await(),
                     settings = settingsDeferred.await(),
-                    role = session.role
+                    role = session.role,
+                    canViewLogs = session.canViewLogs
                 )
                 DashboardResult.Success(stats)
             }

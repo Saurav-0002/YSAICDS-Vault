@@ -9,6 +9,7 @@ import edu.shoolini.ysaicds.vault.core.model.FacultyRecord
 import edu.shoolini.ysaicds.vault.core.model.FacultyRowDto
 import edu.shoolini.ysaicds.vault.core.model.FacultyStudentAssignmentDto
 import edu.shoolini.ysaicds.vault.core.model.FacultyStudentAssignmentRecord
+import edu.shoolini.ysaicds.vault.core.model.PermissionAuditLogRecord
 import edu.shoolini.ysaicds.vault.core.model.StaffRecord
 import edu.shoolini.ysaicds.vault.core.model.StaffRowDto
 import edu.shoolini.ysaicds.vault.core.model.StudentPortalData
@@ -60,6 +61,11 @@ sealed interface StudentPortalResult {
     data class Error(val isNetwork: Boolean, val message: String) : StudentPortalResult
 }
 
+sealed interface PermissionHistoryResult {
+    data class Success(val items: List<PermissionAuditLogRecord>) : PermissionHistoryResult
+    data class Error(val message: String) : PermissionHistoryResult
+}
+
 interface UserManagementRepository {
     suspend fun loadUsersAndDirectoryOptions(session: UserSession): UserListResult
     suspend fun createUser(request: CreateUserAccountRequest): UserActionResult
@@ -69,6 +75,12 @@ interface UserManagementRepository {
     suspend fun sendPasswordReset(userId: String): UserActionResult
     suspend fun setUserPassword(userId: String, newPassword: String): UserActionResult
     suspend fun deleteUser(userId: String): UserActionResult
+    suspend fun listPermissionHistory(userId: String? = null, limit: Int = 100): PermissionHistoryResult
+    suspend fun updateUserPermissions(userId: String, preset: String, permissions: Map<String, Boolean>): UserActionResult
+    suspend fun applyPermissionPreset(userId: String, preset: String): UserActionResult
+    suspend fun copyUserPermissions(userId: String, sourceUserId: String): UserActionResult
+    suspend fun resetUserPermissions(userId: String): UserActionResult
+    suspend fun revokeUserPermissions(userId: String): UserActionResult
     suspend fun loadStudentPortal(session: UserSession): StudentPortalResult
     suspend fun downloadStorageBytes(storageRefOrPath: String): DirectoryBytesResult
 }
@@ -89,8 +101,8 @@ class SupabaseUserManagementRepository(
     }
 
     override suspend fun loadUsersAndDirectoryOptions(session: UserSession): UserListResult {
-        if (!session.role.canManageDepartmentUsers) {
-            return UserListResult.Unauthorized("Only Super Admin or authorized Department Admin can manage user accounts.")
+        if (!session.canManageUsers && !session.canManagePermissions) {
+            return UserListResult.Unauthorized("Only Super Admin or authorized administrators can manage user accounts and permissions.")
         }
 
         val token = resolveValidAccessToken(forceRefresh = false)
@@ -199,6 +211,14 @@ class SupabaseUserManagementRepository(
                 put("setupMode", request.setupMode.wireValue)
                 if (request.password.isNotEmpty()) put("password", request.password)
                 put("sendResetEmail", request.sendResetEmail)
+                if (!request.permissionPreset.isNullOrBlank()) {
+                    put("permissionPreset", request.permissionPreset)
+                }
+                if (!request.permissions.isNullOrEmpty()) {
+                    put("permissions", buildJsonObject {
+                        request.permissions.forEach { (k, v) -> put(k, v) }
+                    })
+                }
                 put("redirectTo", WEB_APP_URL)
             })
         }
@@ -279,6 +299,90 @@ class SupabaseUserManagementRepository(
         return invokeAdminAction(token) {
             put("action", "delete_user")
             put("userId", userId)
+        }
+    }
+
+    override suspend fun listPermissionHistory(userId: String?, limit: Int): PermissionHistoryResult {
+        val token = resolveValidAccessToken(forceRefresh = false)
+            ?: return PermissionHistoryResult.Error("Session expired. Please sign in again.")
+
+        return try {
+            val req = buildJsonObject {
+                put("action", "list_permission_history")
+                if (!userId.isNullOrBlank()) put("userId", userId)
+                put("limit", limit)
+            }.toString()
+            val raw = postAdminWithTokenRefresh(req, initialToken = token)
+            val arr = json.parseToJsonElement(raw).jsonObject["history"]?.jsonArray ?: JsonArray(emptyList())
+            val records = arr.map { json.decodeFromJsonElement<PermissionAuditLogRecord>(it) }
+            PermissionHistoryResult.Success(records)
+        } catch (e: Exception) {
+            PermissionHistoryResult.Error(e.message ?: "Unable to load permission audit history.")
+        }
+    }
+
+    override suspend fun updateUserPermissions(
+        userId: String,
+        preset: String,
+        permissions: Map<String, Boolean>
+    ): UserActionResult {
+        val token = resolveValidAccessToken(forceRefresh = false)
+            ?: return UserActionResult.Error("Session expired. Please sign in again.")
+        return invokeAdminAction(token) {
+            put("action", "update_permissions")
+            put("payload", buildJsonObject {
+                put("userId", userId)
+                put("preset", preset)
+                put("permissions", buildJsonObject {
+                    permissions.forEach { (k, v) -> put(k, v) }
+                })
+            })
+        }
+    }
+
+    override suspend fun applyPermissionPreset(userId: String, preset: String): UserActionResult {
+        val token = resolveValidAccessToken(forceRefresh = false)
+            ?: return UserActionResult.Error("Session expired. Please sign in again.")
+        return invokeAdminAction(token) {
+            put("action", "apply_preset")
+            put("payload", buildJsonObject {
+                put("userId", userId)
+                put("preset", preset)
+            })
+        }
+    }
+
+    override suspend fun copyUserPermissions(userId: String, sourceUserId: String): UserActionResult {
+        val token = resolveValidAccessToken(forceRefresh = false)
+            ?: return UserActionResult.Error("Session expired. Please sign in again.")
+        return invokeAdminAction(token) {
+            put("action", "copy_permissions")
+            put("payload", buildJsonObject {
+                put("userId", userId)
+                put("sourceUserId", sourceUserId)
+            })
+        }
+    }
+
+    override suspend fun resetUserPermissions(userId: String): UserActionResult {
+        val token = resolveValidAccessToken(forceRefresh = false)
+            ?: return UserActionResult.Error("Session expired. Please sign in again.")
+        return invokeAdminAction(token) {
+            put("action", "reset_permissions")
+            put("payload", buildJsonObject {
+                put("userId", userId)
+            })
+        }
+    }
+
+    override suspend fun revokeUserPermissions(userId: String): UserActionResult {
+        val token = resolveValidAccessToken(forceRefresh = false)
+            ?: return UserActionResult.Error("Session expired. Please sign in again.")
+        return invokeAdminAction(token) {
+            put("action", "revoke_permissions")
+            put("payload", buildJsonObject {
+                put("userId", userId)
+            })
         }
     }
 

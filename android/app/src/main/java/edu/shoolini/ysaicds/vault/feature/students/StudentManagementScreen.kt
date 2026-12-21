@@ -141,7 +141,7 @@ fun StudentManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canManageStudents = session.role.canEditStudents
+    val canManageStudents = session.canAddStudents || session.canEditStudents || session.canDeleteStudents
     var excelNotice by remember { mutableStateOf<String?>(null) }
     val filteredStudentsForExport = remember(uiState.allStudents, uiState.filterCriteria) {
         StudentListProcessor.filterStudents(uiState.allStudents, uiState.filterCriteria)
@@ -150,7 +150,7 @@ fun StudentManagementScreen(
     val excelImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null && canManageStudents) {
+        if (uri != null && session.canImportStudents) {
             val picked = readUriBytesAndName(context, uri)
             if (picked != null) {
                 onImportExcel(picked.first, picked.second)
@@ -346,7 +346,7 @@ fun StudentManagementScreen(
             }
 
             // Role-specific RLS / Read-Only Notice
-            if (session.role.seesOnlyAssignedStudents) {
+            if (session.seesOnlyAssignedStudents) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -370,7 +370,7 @@ fun StudentManagementScreen(
                         )
                     }
                 }
-            } else if (session.role.isReadOnly) {
+            } else if (session.isReadOnly) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -573,7 +573,7 @@ fun StudentManagementScreen(
                                 text = when {
                                     uiState.filterCriteria.hasActiveFilters ->
                                         "Try clearing or adjusting your search query and filters."
-                                    session.role.seesOnlyAssignedStudents ->
+                                    session.seesOnlyAssignedStudents ->
                                         "No ${category.wireValue} students are currently assigned to your faculty profile."
                                     else ->
                                         "No ${category.wireValue} student profiles exist in Supabase yet."

@@ -406,7 +406,7 @@ function fromSupabaseTemplateRow(row) {
   };
 }
 
-const PROFILE_SELECT_COLS = 'id, email, full_name, role, status, username, employee_id, linked_faculty_id, linked_staff_id, linked_student_reg_no, department, designation, mobile, qualification, faculty_type, specialization, invited_at, last_password_reset_at, created_at, updated_at';
+const PROFILE_SELECT_COLS = 'id, email, full_name, role, status, username, employee_id, linked_faculty_id, linked_staff_id, linked_student_reg_no, department, designation, mobile, qualification, faculty_type, specialization, permission_preset, permissions, has_custom_permissions, permissions_updated_at, permissions_updated_by, permissions_updated_by_name, invited_at, last_password_reset_at, created_at, updated_at';
 
 function fromSupabaseProfileRow(row) {
   if (!row) return undefined;
@@ -427,6 +427,12 @@ function fromSupabaseProfileRow(row) {
     qualification: row.qualification || '',
     facultyType: row.faculty_type || '',
     specialization: row.specialization || '',
+    permissionPreset: row.permission_preset || row.role || 'custom',
+    permissions: row.permissions && typeof row.permissions === 'object' ? row.permissions : {},
+    hasCustomPermissions: Boolean(row.has_custom_permissions),
+    permissionsUpdatedAt: row.permissions_updated_at || null,
+    permissionsUpdatedBy: row.permissions_updated_by || null,
+    permissionsUpdatedByName: row.permissions_updated_by_name || '',
     invitedAt: row.invited_at || null,
     lastPasswordResetAt: row.last_password_reset_at || null,
     createdAt: row.created_at,
@@ -1724,5 +1730,69 @@ export class VaultDB {
       action: 'delete_user',
       userId
     });
+  }
+
+  static async listPermissionAuditHistory(userId = null, limit = 100) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'list_permission_history',
+      userId: userId || '',
+      limit
+    });
+    return res?.history || [];
+  }
+
+  static async updateUserPermissions(userId, preset, permissions) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'update_permissions',
+      payload: { userId, preset, permissions }
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'Permissions updated successfully.'
+    };
+  }
+
+  static async applyPermissionPreset(userId, preset) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'apply_preset',
+      payload: { userId, preset }
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'Permission preset applied successfully.'
+    };
+  }
+
+  static async copyUserPermissions(userId, sourceUserId) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'copy_permissions',
+      payload: { userId, sourceUserId }
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'Permissions copied successfully.'
+    };
+  }
+
+  static async resetUserPermissions(userId) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'reset_permissions',
+      payload: { userId }
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'Permissions reset to role defaults.'
+    };
+  }
+
+  static async revokeUserPermissions(userId) {
+    const res = await callEdgeFunction('admin-user-management', {
+      action: 'revoke_permissions',
+      payload: { userId }
+    });
+    return {
+      user: res?.user ? fromSupabaseProfileRow(res.user) : null,
+      message: res?.message || 'All custom permissions revoked.'
+    };
   }
 }

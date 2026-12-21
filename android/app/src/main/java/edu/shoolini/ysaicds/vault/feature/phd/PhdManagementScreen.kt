@@ -177,7 +177,7 @@ fun PhdManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canManagePhd = session.role.canEditStudents
+    val canManagePhd = session.canAddPhd || session.canEditPhd || session.canDeletePhd || session.canUploadPhdDocs
     val isSuperAdmin = session.role.canManageSystemUsers
     var localDocumentNotice by remember { mutableStateOf<String?>(null) }
 
@@ -431,13 +431,13 @@ fun PhdManagementScreen(
                     }
 
                     // Role-specific RLS / Read-Only Notice
-                    if (session.role.seesOnlyAssignedStudents) {
+                    if (session.seesOnlyAssignedStudents) {
                         RoleInfoNotice(
                             icon = Icons.Outlined.Shield,
                             text = "Faculty Scope (RLS Enforced): Showing only PhD scholars supervised or assigned to you.",
                             isPrimary = true
                         )
-                    } else if (session.role.isReadOnly) {
+                    } else if (session.isReadOnly) {
                         RoleInfoNotice(
                             icon = Icons.Outlined.Lock,
                             text = "Read-Only Access: View scholar profiles, milestones, marks, progress reports, and open Vault documents only.",
@@ -628,7 +628,7 @@ fun PhdManagementScreen(
                                         text = when {
                                             uiState.filterCriteria.hasActiveFilters ->
                                                 "Adjust or clear your search query and active filters."
-                                            session.role.seesOnlyAssignedStudents ->
+                                            session.seesOnlyAssignedStudents ->
                                                 "No PhD scholars are currently assigned to your faculty profile."
                                             else ->
                                                 "No records found for this category."

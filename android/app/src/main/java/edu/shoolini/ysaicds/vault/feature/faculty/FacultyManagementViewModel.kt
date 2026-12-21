@@ -174,14 +174,14 @@ class FacultyManagementViewModel(
     }
 
     fun openAddFaculty(session: UserSession) {
-        if (!session.role.canEditFaculty) return
+        if (!session.canAddFaculty) return
         _uiState.update {
             it.copy(editorMode = FacultyEditorMode.Create, mutationError = null)
         }
     }
 
     fun openEditFaculty(faculty: FacultyRecord, session: UserSession) {
-        if (!session.role.canEditFaculty) return
+        if (!session.canEditFaculty) return
         _uiState.update {
             it.copy(editorMode = FacultyEditorMode.Edit(faculty), mutationError = null)
         }
@@ -211,8 +211,10 @@ class FacultyManagementViewModel(
         session: UserSession,
         seniorityOrder: Int? = null
     ) {
-        if (!session.role.canEditFaculty) {
-            _uiState.update { it.copy(mutationError = "Access denied: Only administrators can modify faculty records.") }
+        val mode = _uiState.value.editorMode ?: return
+        val allowed = if (mode is FacultyEditorMode.Create) session.canAddFaculty else session.canEditFaculty
+        if (!allowed) {
+            _uiState.update { it.copy(mutationError = "Access denied: Your account does not have permission to modify faculty records.") }
             return
         }
         val cleanId = facultyId.trim()
@@ -221,8 +223,6 @@ class FacultyManagementViewModel(
             _uiState.update { it.copy(mutationError = "Faculty ID, Full Name, and Designation are required.") }
             return
         }
-
-        val mode = _uiState.value.editorMode ?: return
         val base = when (mode) {
             is FacultyEditorMode.Create -> FacultyRecord(
                 facultyId = cleanId,
@@ -307,7 +307,7 @@ class FacultyManagementViewModel(
     }
 
     fun updateFacultyStatus(faculty: FacultyRecord, newStatus: DirectoryStatus, session: UserSession) {
-        if (!session.role.canEditFaculty) {
+        if (!session.canEditFaculty) {
             _uiState.update { it.copy(actionMessage = "Access denied: Read-only permissions cannot update status.") }
             return
         }
@@ -336,7 +336,7 @@ class FacultyManagementViewModel(
     }
 
     fun openAssignStudentDialog(faculty: FacultyRecord, session: UserSession) {
-        if (!session.role.canEditFaculty) return
+        if (!session.canEditFaculty) return
         _uiState.update { it.copy(showAssignmentDialogFor = faculty, mutationError = null) }
     }
 
@@ -352,7 +352,7 @@ class FacultyManagementViewModel(
         notes: String,
         session: UserSession
     ) {
-        if (!session.role.canEditFaculty) {
+        if (!session.canEditFaculty) {
             _uiState.update { it.copy(mutationError = "Access denied: Only administrators can map students.") }
             return
         }
@@ -391,7 +391,7 @@ class FacultyManagementViewModel(
     }
 
     fun requestDeleteAssignment(assignment: edu.shoolini.ysaicds.vault.core.model.FacultyStudentAssignmentRecord, session: UserSession) {
-        if (!session.role.canEditFaculty) return
+        if (!session.canEditFaculty) return
         _uiState.update { it.copy(pendingDeleteAssignment = assignment) }
     }
 
@@ -401,7 +401,7 @@ class FacultyManagementViewModel(
 
     fun confirmDeleteAssignment(session: UserSession) {
         val target = _uiState.value.pendingDeleteAssignment ?: return
-        if (!session.role.canEditFaculty) return
+        if (!session.canEditFaculty) return
         val facName = _uiState.value.selectedFaculty?.name ?: target.facultyId
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true) }
@@ -434,8 +434,8 @@ class FacultyManagementViewModel(
         fileBytes: ByteArray,
         session: UserSession
     ) {
-        if (!session.role.canEditFaculty) {
-            _uiState.update { it.copy(actionMessage = "Access denied: Only administrators can upload faculty credentials.") }
+        if (!session.canUploadFacultyDocs && !session.canEditFaculty) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to upload faculty credentials.") }
             return
         }
         viewModelScope.launch {
@@ -463,8 +463,8 @@ class FacultyManagementViewModel(
     }
 
     fun importFromExcel(fileName: String, bytes: ByteArray, session: UserSession) {
-        if (!session.role.canEditFaculty) {
-            _uiState.update { it.copy(actionMessage = "Access denied: Only administrators can import Faculty spreadsheets.") }
+        if (!session.canImportFaculty) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to import Faculty spreadsheets.") }
             return
         }
         viewModelScope.launch {
@@ -556,7 +556,7 @@ class FacultyManagementViewModel(
     }
 
     fun requestDeleteFaculty(faculty: FacultyRecord, session: UserSession) {
-        if (!session.role.canEditFaculty) return
+        if (!session.canDeleteFaculty) return
         _uiState.update { it.copy(pendingDeleteFaculty = faculty) }
     }
 
@@ -566,7 +566,7 @@ class FacultyManagementViewModel(
 
     fun confirmDeleteFaculty(session: UserSession) {
         val target = _uiState.value.pendingDeleteFaculty ?: return
-        if (!session.role.canEditFaculty) return
+        if (!session.canDeleteFaculty) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true) }
             when (val res = repository.deleteFaculty(target.facultyId, session)) {

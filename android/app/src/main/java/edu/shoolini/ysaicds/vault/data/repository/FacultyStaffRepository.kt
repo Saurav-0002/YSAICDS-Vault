@@ -246,10 +246,10 @@ class SupabaseFacultyStaffRepository(
         photoBytes: ByteArray?,
         session: UserSession
     ): FacultyMutationResult {
-        if (!session.role.canEditFaculty) {
+        if (!session.canAddFaculty) {
             return FacultyMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can create faculty profiles."
+                message = "Access denied: Your account does not have permission to create faculty profiles."
             )
         }
         val cleanId = record.facultyId.trim()
@@ -301,10 +301,10 @@ class SupabaseFacultyStaffRepository(
         photoBytes: ByteArray?,
         session: UserSession
     ): FacultyMutationResult {
-        if (!session.role.canEditFaculty) {
+        if (!session.canEditFaculty) {
             return FacultyMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can update faculty profiles."
+                message = "Access denied: Your account does not have permission to update faculty profiles."
             )
         }
         return try {
@@ -335,10 +335,10 @@ class SupabaseFacultyStaffRepository(
         newStatus: DirectoryStatus,
         session: UserSession
     ): FacultyMutationResult {
-        if (!session.role.canEditFaculty) {
+        if (!session.canEditFaculty) {
             return FacultyMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only administrators can update faculty status."
+                message = "Access denied: Your account does not have permission to update faculty status."
             )
         }
         val updated = record.copy(status = newStatus)
@@ -357,10 +357,10 @@ class SupabaseFacultyStaffRepository(
         fileBytes: ByteArray,
         session: UserSession
     ): FacultyMutationResult {
-        if (!session.role.canEditFaculty) {
+        if (!session.canUploadFacultyDocs && !session.canEditFaculty) {
             return FacultyMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only administrators can upload faculty credentials."
+                message = "Access denied: Your account does not have permission to upload faculty credentials."
             )
         }
         return try {
@@ -401,10 +401,10 @@ class SupabaseFacultyStaffRepository(
     }
 
     override suspend fun deleteFaculty(facultyId: String, session: UserSession): DirectoryDeleteResult {
-        if (!session.role.canEditFaculty) {
+        if (!session.canDeleteFaculty) {
             return DirectoryDeleteResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can delete faculty profiles."
+                message = "Access denied: Your account does not have permission to delete faculty profiles."
             )
         }
         return try {
@@ -433,10 +433,10 @@ class SupabaseFacultyStaffRepository(
         notes: String,
         session: UserSession
     ): AssignmentMutationResult {
-        if (!session.role.canEditFaculty) {
+        if (!session.canEditFaculty) {
             return AssignmentMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can manage faculty-student mappings."
+                message = "Access denied: Your account does not have permission to manage faculty-student mappings."
             )
         }
         val cleanRegNo = studentRegNo.trim()
@@ -544,10 +544,10 @@ class SupabaseFacultyStaffRepository(
         facultyName: String,
         session: UserSession
     ): DirectoryDeleteResult {
-        if (!session.role.canEditFaculty) {
+        if (!session.canEditFaculty) {
             return DirectoryDeleteResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only administrators can remove student assignments."
+                message = "Access denied: Your account does not have permission to remove student assignments."
             )
         }
         return try {
@@ -599,10 +599,10 @@ class SupabaseFacultyStaffRepository(
     }
 
     override suspend fun createStaff(record: StaffRecord, session: UserSession): StaffMutationResult {
-        if (!session.role.canEditStaff) {
+        if (!session.canAddStaff) {
             return StaffMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can add staff members."
+                message = "Access denied: Your account does not have permission to add staff members."
             )
         }
         val cleanId = record.staffId.trim()
@@ -637,10 +637,10 @@ class SupabaseFacultyStaffRepository(
     }
 
     override suspend fun updateStaff(record: StaffRecord, session: UserSession): StaffMutationResult {
-        if (!session.role.canEditStaff) {
+        if (!session.canEditStaff) {
             return StaffMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can edit staff profiles."
+                message = "Access denied: Your account does not have permission to edit staff profiles."
             )
         }
         return persistStaffUpdate(
@@ -656,10 +656,10 @@ class SupabaseFacultyStaffRepository(
         newStatus: DirectoryStatus,
         session: UserSession
     ): StaffMutationResult {
-        if (!session.role.canEditStaff) {
+        if (!session.canEditStaff) {
             return StaffMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only administrators can update staff status."
+                message = "Access denied: Your account does not have permission to update staff status."
             )
         }
         return persistStaffUpdate(
@@ -677,10 +677,10 @@ class SupabaseFacultyStaffRepository(
         fileBytes: ByteArray,
         session: UserSession
     ): StaffMutationResult {
-        if (!session.role.canEditStaff) {
+        if (!session.canEditStaff && !session.canUploadVaultDocs) {
             return StaffMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only administrators can upload staff credentials."
+                message = "Access denied: Your account does not have permission to upload staff credentials."
             )
         }
         return try {
@@ -720,10 +720,10 @@ class SupabaseFacultyStaffRepository(
     }
 
     override suspend fun deleteStaff(staffId: String, session: UserSession): DirectoryDeleteResult {
-        if (!session.role.canEditStaff) {
+        if (!session.canDeleteStaff) {
             return DirectoryDeleteResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can delete staff profiles."
+                message = "Access denied: Your account does not have permission to delete staff profiles."
             )
         }
         return try {

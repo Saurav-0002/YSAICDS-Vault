@@ -121,12 +121,12 @@ class StaffManagementViewModel(
     }
 
     fun openAddStaff(session: UserSession) {
-        if (!session.role.canEditStaff) return
+        if (!session.canAddStaff) return
         _uiState.update { it.copy(editorMode = StaffEditorMode.Create, mutationError = null) }
     }
 
     fun openEditStaff(staff: StaffRecord, session: UserSession) {
-        if (!session.role.canEditStaff) return
+        if (!session.canEditStaff) return
         _uiState.update { it.copy(editorMode = StaffEditorMode.Edit(staff), mutationError = null) }
     }
 
@@ -146,8 +146,10 @@ class StaffManagementViewModel(
         status: DirectoryStatus,
         session: UserSession
     ) {
-        if (!session.role.canEditStaff) {
-            _uiState.update { it.copy(mutationError = "Access denied: Only administrators can modify staff records.") }
+        val mode = _uiState.value.editorMode ?: return
+        val allowed = if (mode is StaffEditorMode.Create) session.canAddStaff else session.canEditStaff
+        if (!allowed) {
+            _uiState.update { it.copy(mutationError = "Access denied: Your account does not have permission to modify staff records.") }
             return
         }
         val cleanId = staffId.trim()
@@ -156,8 +158,6 @@ class StaffManagementViewModel(
             _uiState.update { it.copy(mutationError = "SU Code / Staff ID, Name, and Designation are required.") }
             return
         }
-
-        val mode = _uiState.value.editorMode ?: return
         val base = when (mode) {
             is StaffEditorMode.Create -> StaffRecord(staffId = cleanId, name = cleanName)
             is StaffEditorMode.Edit -> mode.existing
@@ -215,7 +215,7 @@ class StaffManagementViewModel(
     }
 
     fun updateStaffStatus(staff: StaffRecord, newStatus: DirectoryStatus, session: UserSession) {
-        if (!session.role.canEditStaff) {
+        if (!session.canEditStaff) {
             _uiState.update { it.copy(actionMessage = "Access denied: Only administrators can update staff status.") }
             return
         }
@@ -250,8 +250,8 @@ class StaffManagementViewModel(
         fileBytes: ByteArray,
         session: UserSession
     ) {
-        if (!session.role.canEditStaff) {
-            _uiState.update { it.copy(actionMessage = "Access denied: Only administrators can upload staff credentials.") }
+        if (!session.canEditStaff && !session.canUploadVaultDocs) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to upload staff credentials.") }
             return
         }
         viewModelScope.launch {
@@ -305,7 +305,7 @@ class StaffManagementViewModel(
     }
 
     fun requestDeleteStaff(staff: StaffRecord, session: UserSession) {
-        if (!session.role.canEditStaff) return
+        if (!session.canDeleteStaff) return
         _uiState.update { it.copy(pendingDeleteStaff = staff) }
     }
 
@@ -315,7 +315,7 @@ class StaffManagementViewModel(
 
     fun confirmDeleteStaff(session: UserSession) {
         val target = _uiState.value.pendingDeleteStaff ?: return
-        if (!session.role.canEditStaff) return
+        if (!session.canDeleteStaff) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true) }
             when (val res = repository.deleteStaff(target.staffId, session)) {

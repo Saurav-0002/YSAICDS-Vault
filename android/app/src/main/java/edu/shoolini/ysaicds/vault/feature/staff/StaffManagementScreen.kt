@@ -124,7 +124,7 @@ fun StaffManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canEditStaff = session.role.canEditStaff
+    val canEditStaff = session.canAddStaff || session.canEditStaff || session.canDeleteStaff || session.canImportStaff
     var localDocError by remember { mutableStateOf<String?>(null) }
     var docUploadTitle by remember { mutableStateOf("") }
     var showDocUploadPrompt by remember { mutableStateOf<StaffRecord?>(null) }

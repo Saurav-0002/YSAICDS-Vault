@@ -4,11 +4,14 @@ import edu.shoolini.ysaicds.vault.core.model.AccountSetupMode
 import edu.shoolini.ysaicds.vault.core.model.AppRole
 import edu.shoolini.ysaicds.vault.core.model.CreateUserAccountRequest
 import edu.shoolini.ysaicds.vault.core.model.DirectoryPickOption
+import edu.shoolini.ysaicds.vault.core.model.PermissionAuditLogRecord
 import edu.shoolini.ysaicds.vault.core.model.StudentPortalData
 import edu.shoolini.ysaicds.vault.core.model.UpdateUserAccountRequest
+import edu.shoolini.ysaicds.vault.core.model.UserPermissionFilter
 import edu.shoolini.ysaicds.vault.core.model.UserProfile
 import edu.shoolini.ysaicds.vault.core.model.UserSession
 import edu.shoolini.ysaicds.vault.data.repository.DirectoryBytesResult
+import edu.shoolini.ysaicds.vault.data.repository.PermissionHistoryResult
 import edu.shoolini.ysaicds.vault.data.repository.StudentPortalResult
 import edu.shoolini.ysaicds.vault.data.repository.UserActionResult
 import edu.shoolini.ysaicds.vault.data.repository.UserListResult
@@ -178,6 +181,57 @@ class UserManagementViewModelTest {
         assertNull(vm.uiState.value.dialogErrorMessage)
     }
 
+    @Test
+    fun `permission actions update, copy, reset, revoke and load history`() = runTest {
+        val u1 = UserProfile(
+            id = "u-1",
+            email = "staff1@shooliniuniversity.com",
+            fullName = "Staff One",
+            role = "staff",
+            status = "active",
+            username = "SU6001",
+            hasCustomPermissions = true,
+            permissions = mapOf("phd.view" to true, "phd.edit" to true)
+        )
+        val u2 = UserProfile(
+            id = "u-2",
+            email = "staff2@shooliniuniversity.com",
+            fullName = "Staff Two",
+            role = "staff",
+            status = "active",
+            username = "SU6002",
+            hasCustomPermissions = false
+        )
+        val repo = FakeUserManagementRepository(users = listOf(u1, u2))
+        val vm = UserManagementViewModel(repo)
+        val session = superAdminSession()
+        vm.ensureLoaded(session)
+
+        vm.onPermissionFilterSelected(UserPermissionFilter.CUSTOM_ONLY)
+        assertEquals(1, vm.uiState.value.filteredUsers.size)
+        assertEquals("SU6001", vm.uiState.value.filteredUsers.first().effectiveUsername)
+        vm.onPermissionFilterSelected(UserPermissionFilter.ALL)
+
+        vm.saveUserPermissions(u2, "custom", mapOf("phd.view" to true, "students.add" to true), session)
+        assertEquals("u-2", repo.lastPermUserId)
+        assertNull(vm.uiState.value.configuringPermissionsUser)
+
+        vm.copyUserPermissions(u2, "u-1", session)
+        assertEquals("u-1", repo.lastCopySourceId)
+
+        vm.resetUserPermissions(u1, session)
+        assertEquals("u-1", repo.lastResetUserId)
+
+        vm.requestRevokePermissions(u1)
+        vm.confirmRevokeUserPermissions(session)
+        assertEquals("u-1", repo.lastRevokeUserId)
+        assertNull(vm.uiState.value.revokingPermissionsUser)
+
+        vm.openPermissionHistory(u1)
+        assertEquals(1, vm.uiState.value.permissionHistory.size)
+        vm.closePermissionHistory()
+    }
+
     private fun superAdminSession() = UserSession(
         userId = "sa-1",
         email = "saurabhsharma7707@gmail.com",
@@ -191,9 +245,13 @@ class UserManagementViewModelTest {
         var createError: String? = null
     ) : UserManagementRepository {
         var lastCreated: CreateUserAccountRequest? = null
+        var lastPermUserId: String? = null
+        var lastCopySourceId: String? = null
+        var lastResetUserId: String? = null
+        var lastRevokeUserId: String? = null
 
         override suspend fun loadUsersAndDirectoryOptions(session: UserSession): UserListResult {
-            if (!session.role.canManageDepartmentUsers) {
+            if (!session.canManageUsers && !session.canManagePermissions) {
                 return UserListResult.Unauthorized("Unauthorized")
             }
             return UserListResult.Success(
@@ -227,6 +285,49 @@ class UserManagementViewModelTest {
 
         override suspend fun deleteUser(userId: String): UserActionResult =
             UserActionResult.Success("Deleted")
+
+        override suspend fun listPermissionHistory(userId: String?, limit: Int): PermissionHistoryResult =
+            PermissionHistoryResult.Success(
+                listOf(
+                    PermissionAuditLogRecord(
+                        id = "h1",
+                        adminName = "Saurav Sharma",
+                        targetUserId = userId ?: "u-1",
+                        targetName = "Staff One",
+                        action = "UPDATE_PERMISSIONS",
+                        previousPreset = "staff",
+                        newPreset = "custom",
+                        summary = "Updated custom permissions"
+                    )
+                )
+            )
+
+        override suspend fun updateUserPermissions(
+            userId: String,
+            preset: String,
+            permissions: Map<String, Boolean>
+        ): UserActionResult {
+            lastPermUserId = userId
+            return UserActionResult.Success("Permissions updated")
+        }
+
+        override suspend fun applyPermissionPreset(userId: String, preset: String): UserActionResult =
+            UserActionResult.Success("Preset applied")
+
+        override suspend fun copyUserPermissions(userId: String, sourceUserId: String): UserActionResult {
+            lastCopySourceId = sourceUserId
+            return UserActionResult.Success("Copied")
+        }
+
+        override suspend fun resetUserPermissions(userId: String): UserActionResult {
+            lastResetUserId = userId
+            return UserActionResult.Success("Reset")
+        }
+
+        override suspend fun revokeUserPermissions(userId: String): UserActionResult {
+            lastRevokeUserId = userId
+            return UserActionResult.Success("Revoked")
+        }
 
         override suspend fun loadStudentPortal(session: UserSession): StudentPortalResult =
             StudentPortalResult.Success(StudentPortalData(null, emptyList(), emptyList(), emptyList()))

@@ -90,18 +90,22 @@ fun SettingsScreen(
     var showAboutDialog by remember { mutableStateOf(false) }
 
     val permissions = listOf(
-        "Manage System Users" to session.role.canManageSystemUsers,
-        "Manage Dept / Student Users" to session.role.canManageDepartmentUsers,
-        "View Audit Logs" to session.role.canViewSystemLogs,
-        "Manage Backups" to session.role.canManageBackups,
-        "Edit Department Settings" to session.role.canEditDepartmentSettings,
-        "Create / Edit Students" to session.role.canEditStudents,
-        "Create / Edit Faculty" to session.role.canEditFaculty,
-        "Create / Edit Staff" to session.role.canEditStaff,
-        "Issue NOC" to session.role.canIssueNoc,
-        "Upload Documents" to session.role.canUploadDocuments,
-        "Assigned Scope Only" to session.role.seesOnlyAssignedStudents,
-        "Student Self Portal Only" to session.role.isStudentOnly
+        "View Dashboard" to session.canViewDashboard,
+        "View Department Statistics" to session.canViewDashboardStats,
+        "View Student Directory" to session.canViewStudents,
+        "Create / Edit Students" to (session.canAddStudents || session.canEditStudents),
+        "View PhD Scholars Module" to session.canViewPhd,
+        "Create / Edit PhD Scholars" to (session.canAddPhd || session.canEditPhd),
+        "View Faculty Directory" to session.canViewFaculty,
+        "Create / Edit Faculty" to (session.canAddFaculty || session.canEditFaculty),
+        "View Staff Directory" to session.canViewStaff,
+        "Create / Edit Staff" to (session.canAddStaff || session.canEditStaff),
+        "Upload Vault Documents" to session.canUploadVaultDocs,
+        "Delete Vault Documents" to session.canDeleteVaultDocs,
+        "Download Templates" to session.canDownloadTemplates,
+        "View Audit Logs" to session.canViewLogs,
+        "Manage User Accounts" to session.canManageUsers,
+        "Manage User Permissions" to session.canManagePermissions
     )
 
     Column(
@@ -288,7 +292,7 @@ fun SettingsScreen(
             }
         }
 
-        if (session.role.canManageDepartmentUsers) {
+        if (session.canManageUsers || session.canManagePermissions) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -310,22 +314,24 @@ fun SettingsScreen(
                             tint = VaultTealDark
                         )
                         Text(
-                            text = if (session.role.canManageSystemUsers) "Administration Tools (Super Admin)" else "Department Account Management",
+                            text = if (session.canManagePermissions) "Users & Granular Permissions (${session.permissionSummary.label})" else "Account Management",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Text(
-                        text = "• User Account Management (Faculty, Staff, Students & Roles)",
+                        text = "• User Account Management & Granular Permissions",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    if (session.role.canViewSystemLogs) {
+                    if (session.canViewLogs) {
                         Text(
                             text = "• System Audit Logs (public.activity_logs)",
                             style = MaterialTheme.typography.bodySmall
                         )
+                    }
+                    if (session.canViewSettings) {
                         Text(
-                            text = "• Vault Backup & Configuration (public.app_settings)",
+                            text = "• Vault Configuration (public.app_settings)",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -335,9 +341,9 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(onClick = onOpenUserManagement) {
-                            Text("Manage Users")
+                            Text(if (session.canManagePermissions) "Manage Users & Permissions" else "Manage Users")
                         }
-                        if (session.role.canViewSystemLogs) {
+                        if (session.canViewLogs) {
                             OutlinedButton(onClick = onOpenActivityLogs) {
                                 Icon(
                                     imageVector = Icons.Outlined.History,

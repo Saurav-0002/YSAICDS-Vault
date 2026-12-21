@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import edu.shoolini.ysaicds.vault.core.model.AppRole
 import edu.shoolini.ysaicds.vault.core.model.CreateUserAccountRequest
 import edu.shoolini.ysaicds.vault.core.model.UpdateUserAccountRequest
+import edu.shoolini.ysaicds.vault.core.model.UserPermissionFilter
 import edu.shoolini.ysaicds.vault.core.model.UserProfile
 import edu.shoolini.ysaicds.vault.core.model.UserSession
+import edu.shoolini.ysaicds.vault.data.repository.PermissionHistoryResult
 import edu.shoolini.ysaicds.vault.data.repository.SupabaseUserManagementRepository
 import edu.shoolini.ysaicds.vault.data.repository.UserActionResult
 import edu.shoolini.ysaicds.vault.data.repository.UserListResult
@@ -97,6 +99,160 @@ class UserManagementViewModel(
 
     fun onStatusFilterSelected(status: String) {
         _uiState.update { it.copy(selectedStatusFilter = status) }
+    }
+
+    fun onPermissionFilterSelected(filter: UserPermissionFilter) {
+        _uiState.update { it.copy(selectedPermissionFilter = filter) }
+    }
+
+    fun onTabSelected(tabIndex: Int) {
+        _uiState.update { it.copy(selectedTab = tabIndex) }
+    }
+
+    fun openConfigurePermissions(user: UserProfile) {
+        _uiState.update { it.copy(configuringPermissionsUser = user, dialogErrorMessage = null, actionMessage = null) }
+    }
+
+    fun closeConfigurePermissions() {
+        _uiState.update { it.copy(configuringPermissionsUser = null, dialogErrorMessage = null) }
+    }
+
+    fun openCopyPermissions(user: UserProfile) {
+        _uiState.update { it.copy(copyingPermissionsToUser = user, dialogErrorMessage = null) }
+    }
+
+    fun closeCopyPermissions() {
+        _uiState.update { it.copy(copyingPermissionsToUser = null, dialogErrorMessage = null) }
+    }
+
+    fun requestRevokePermissions(user: UserProfile) {
+        _uiState.update { it.copy(revokingPermissionsUser = user, dialogErrorMessage = null) }
+    }
+
+    fun cancelRevokePermissions() {
+        _uiState.update { it.copy(revokingPermissionsUser = null) }
+    }
+
+    fun openPermissionHistory(user: UserProfile? = null) {
+        _uiState.update {
+            it.copy(
+                showPermissionHistory = true,
+                permissionHistoryTargetUser = user,
+                isLoadingHistory = true,
+                historyErrorMessage = null,
+                permissionHistory = emptyList()
+            )
+        }
+        viewModelScope.launch {
+            when (val res = repository.listPermissionHistory(user?.id, 100)) {
+                is PermissionHistoryResult.Success -> {
+                    _uiState.update { it.copy(isLoadingHistory = false, permissionHistory = res.items) }
+                }
+                is PermissionHistoryResult.Error -> {
+                    _uiState.update { it.copy(isLoadingHistory = false, historyErrorMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun closePermissionHistory() {
+        _uiState.update { it.copy(showPermissionHistory = false, permissionHistoryTargetUser = null, historyErrorMessage = null) }
+    }
+
+    fun saveUserPermissions(
+        user: UserProfile,
+        preset: String,
+        permissions: Map<String, Boolean>,
+        session: UserSession
+    ) {
+        if (_uiState.value.isSubmitting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubmitting = true, dialogErrorMessage = null, actionMessage = null) }
+            when (val res = repository.updateUserPermissions(user.id, preset, permissions)) {
+                is UserActionResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            configuringPermissionsUser = null,
+                            actionMessage = res.message
+                        )
+                    }
+                    load(session, isRefresh = true)
+                }
+                is UserActionResult.Error -> {
+                    _uiState.update { it.copy(isSubmitting = false, dialogErrorMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun copyUserPermissions(targetUser: UserProfile, sourceUserId: String, session: UserSession) {
+        if (_uiState.value.isSubmitting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubmitting = true, dialogErrorMessage = null, actionMessage = null) }
+            when (val res = repository.copyUserPermissions(targetUser.id, sourceUserId)) {
+                is UserActionResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            copyingPermissionsToUser = null,
+                            configuringPermissionsUser = null,
+                            actionMessage = res.message
+                        )
+                    }
+                    load(session, isRefresh = true)
+                }
+                is UserActionResult.Error -> {
+                    _uiState.update { it.copy(isSubmitting = false, dialogErrorMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun resetUserPermissions(user: UserProfile, session: UserSession) {
+        if (_uiState.value.isSubmitting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubmitting = true, dialogErrorMessage = null, actionMessage = null) }
+            when (val res = repository.resetUserPermissions(user.id)) {
+                is UserActionResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            configuringPermissionsUser = null,
+                            actionMessage = res.message
+                        )
+                    }
+                    load(session, isRefresh = true)
+                }
+                is UserActionResult.Error -> {
+                    _uiState.update { it.copy(isSubmitting = false, actionMessage = res.message, dialogErrorMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun confirmRevokeUserPermissions(session: UserSession) {
+        val target = _uiState.value.revokingPermissionsUser ?: return
+        if (_uiState.value.isSubmitting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubmitting = true, actionMessage = null) }
+            when (val res = repository.revokeUserPermissions(target.id)) {
+                is UserActionResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            revokingPermissionsUser = null,
+                            configuringPermissionsUser = null,
+                            actionMessage = res.message
+                        )
+                    }
+                    load(session, isRefresh = true)
+                }
+                is UserActionResult.Error -> {
+                    _uiState.update { it.copy(isSubmitting = false, revokingPermissionsUser = null, actionMessage = res.message) }
+                }
+            }
+        }
     }
 
     fun openCreateDialog(initialRole: AppRole = AppRole.FACULTY) {

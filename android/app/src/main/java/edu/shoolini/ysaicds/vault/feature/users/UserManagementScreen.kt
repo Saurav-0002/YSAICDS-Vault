@@ -23,14 +23,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.PersonOff
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -70,7 +75,9 @@ import edu.shoolini.ysaicds.vault.core.model.AccountSetupMode
 import edu.shoolini.ysaicds.vault.core.model.AppRole
 import edu.shoolini.ysaicds.vault.core.model.CreateUserAccountRequest
 import edu.shoolini.ysaicds.vault.core.model.DirectoryPickOption
+import edu.shoolini.ysaicds.vault.core.model.PermissionCatalog
 import edu.shoolini.ysaicds.vault.core.model.UpdateUserAccountRequest
+import edu.shoolini.ysaicds.vault.core.model.UserPermissionFilter
 import edu.shoolini.ysaicds.vault.core.model.UserProfile
 import edu.shoolini.ysaicds.vault.core.model.UserSession
 import edu.shoolini.ysaicds.vault.ui.theme.StatusDangerBgLight
@@ -108,11 +115,27 @@ fun UserManagementScreen(
     onRequestDelete: (UserProfile) -> Unit,
     onConfirmDelete: () -> Unit,
     onCancelDelete: () -> Unit,
+    onTabSelected: (Int) -> Unit = {},
+    onPermissionFilterSelected: (UserPermissionFilter) -> Unit = {},
+    onOpenConfigurePermissions: (UserProfile) -> Unit = {},
+    onCloseConfigurePermissions: () -> Unit = {},
+    onSaveUserPermissions: (UserProfile, String, Map<String, Boolean>) -> Unit = { _, _, _ -> },
+    onOpenCopyPermissions: (UserProfile) -> Unit = {},
+    onCloseCopyPermissions: () -> Unit = {},
+    onConfirmCopyPermissions: (UserProfile, String) -> Unit = { _, _ -> },
+    onResetUserPermissions: (UserProfile) -> Unit = {},
+    onRequestRevokePermissions: (UserProfile) -> Unit = {},
+    onCancelRevokePermissions: () -> Unit = {},
+    onConfirmRevokePermissions: () -> Unit = {},
+    onOpenPermissionHistory: (UserProfile?) -> Unit = {},
+    onClosePermissionHistory: () -> Unit = {},
     onClearActionMessage: () -> Unit,
     onClearDialogError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isSuperAdmin = session.role == AppRole.SUPER_ADMIN
+    val canManageUsers = session.canManageUsers
+    val canManagePermissions = session.canManagePermissions
     val users = uiState.filteredUsers
 
     PullToRefreshBox(
@@ -166,6 +189,7 @@ fun UserManagementScreen(
                         ) {
                             SummaryStatChip("Total", uiState.totalCount)
                             SummaryStatChip("Active", uiState.activeCount)
+                            SummaryStatChip("Custom Perms", uiState.customPermissionsCount)
                             SummaryStatChip("Faculty", uiState.facultyCount)
                             SummaryStatChip("Staff", uiState.staffCount)
                             SummaryStatChip("Students", uiState.studentCount)
@@ -177,25 +201,52 @@ fun UserManagementScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(onClick = { onOpenCreateDialog(AppRole.FACULTY) }) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Create Faculty")
-                            }
-                            OutlinedButton(onClick = { onOpenCreateDialog(AppRole.STAFF) }) {
-                                Text("+ Create Staff")
-                            }
-                            OutlinedButton(onClick = { onOpenCreateDialog(AppRole.STUDENT) }) {
-                                Text("+ Create Student")
-                            }
-                            if (isSuperAdmin) {
-                                OutlinedButton(onClick = { onOpenCreateDialog(AppRole.DEPT_ADMIN) }) {
-                                    Text("+ Admin / Read-Only")
+                            if (canManageUsers) {
+                                Button(onClick = { onOpenCreateDialog(AppRole.FACULTY) }) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Create Faculty")
                                 }
-                            } else {
-                                OutlinedButton(onClick = { onOpenCreateDialog(AppRole.READ_ONLY) }) {
-                                    Text("+ Read-Only")
+                                OutlinedButton(onClick = { onOpenCreateDialog(AppRole.STAFF) }) {
+                                    Text("+ Create Staff")
                                 }
+                                OutlinedButton(onClick = { onOpenCreateDialog(AppRole.STUDENT) }) {
+                                    Text("+ Create Student")
+                                }
+                                if (isSuperAdmin) {
+                                    OutlinedButton(onClick = { onOpenCreateDialog(AppRole.DEPT_ADMIN) }) {
+                                        Text("+ Admin / Read-Only")
+                                    }
+                                } else {
+                                    OutlinedButton(onClick = { onOpenCreateDialog(AppRole.READ_ONLY) }) {
+                                        Text("+ Read-Only")
+                                    }
+                                }
+                            }
+                            if (canManagePermissions) {
+                                OutlinedButton(onClick = { onOpenPermissionHistory(null) }) {
+                                    Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Permission History")
+                                }
+                            }
+                        }
+
+                        if (canManagePermissions && canManageUsers) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = uiState.selectedTab == 0,
+                                    onClick = { onTabSelected(0) },
+                                    label = { Text("User Accounts") }
+                                )
+                                FilterChip(
+                                    selected = uiState.selectedTab == 1,
+                                    onClick = { onTabSelected(1) },
+                                    label = { Text("Manage Permissions (${PermissionCatalog.ALL_KEYS.size})") }
+                                )
                             }
                         }
                     }
@@ -274,6 +325,20 @@ fun UserManagementScreen(
                             )
                         }
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        UserPermissionFilter.entries.forEach { pf ->
+                            FilterChip(
+                                selected = uiState.selectedPermissionFilter == pf,
+                                onClick = { onPermissionFilterSelected(pf) },
+                                label = { Text(pf.label) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -326,13 +391,19 @@ fun UserManagementScreen(
                         UserAccountCard(
                             user = user,
                             session = session,
+                            permissionsFocused = uiState.selectedTab == 1,
                             isSubmitting = uiState.isSubmitting,
                             onView = { onOpenViewDialog(user) },
                             onEdit = { onOpenEditDialog(user) },
                             onToggleStatus = { onToggleStatus(user) },
                             onSendInvite = { onSendInvite(user) },
                             onManagePassword = { onOpenPasswordDialog(user) },
-                            onDelete = { onRequestDelete(user) }
+                            onDelete = { onRequestDelete(user) },
+                            onConfigurePermissions = { onOpenConfigurePermissions(user) },
+                            onCopyPermissions = { onOpenCopyPermissions(user) },
+                            onResetPermissions = { onResetUserPermissions(user) },
+                            onRevokePermissions = { onRequestRevokePermissions(user) },
+                            onViewPermissionHistory = { onOpenPermissionHistory(user) }
                         )
                     }
                 }
@@ -344,6 +415,7 @@ fun UserManagementScreen(
     if (createRole != null) {
         CreateUserAccountDialog(
             initialRole = createRole,
+            callerSession = session,
             isSuperAdmin = isSuperAdmin,
             existingUsers = uiState.users,
             facultyOptions = uiState.facultyOptions,
@@ -424,6 +496,64 @@ fun UserManagementScreen(
             }
         )
     }
+
+    uiState.configuringPermissionsUser?.let { target ->
+        ConfigureUserPermissionsDialog(
+            targetUser = target,
+            callerSession = session,
+            isSubmitting = uiState.isSubmitting,
+            serverError = uiState.dialogErrorMessage,
+            onDismiss = onCloseConfigurePermissions,
+            onSavePermissions = { preset, perms -> onSaveUserPermissions(target, preset, perms) },
+            onOpenCopyDialog = { onOpenCopyPermissions(target) },
+            onResetDefaults = { onResetUserPermissions(target) },
+            onRequestRevokeAll = { onRequestRevokePermissions(target) },
+            onOpenHistory = { onOpenPermissionHistory(target) }
+        )
+    }
+
+    uiState.copyingPermissionsToUser?.let { target ->
+        CopyUserPermissionsDialog(
+            targetUser = target,
+            allUsers = uiState.users,
+            isSubmitting = uiState.isSubmitting,
+            serverError = uiState.dialogErrorMessage,
+            onDismiss = onCloseCopyPermissions,
+            onConfirmCopy = { sourceUserId -> onConfirmCopyPermissions(target, sourceUserId) }
+        )
+    }
+
+    uiState.revokingPermissionsUser?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!uiState.isSubmitting) onCancelRevokePermissions() },
+            title = { Text("Revoke All Custom Permissions?") },
+            text = {
+                Text("Revoke all module and action permissions for ${target.effectiveName} (${target.effectiveUsername})? They will not be able to access protected modules until permissions are reassigned.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = onConfirmRevokePermissions,
+                    enabled = !uiState.isSubmitting,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(if (uiState.isSubmitting) "Revoking..." else "Confirm Revoke")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelRevokePermissions, enabled = !uiState.isSubmitting) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (uiState.showPermissionHistory) {
+        PermissionHistoryDialog(
+            targetUser = uiState.permissionHistoryTargetUser,
+            isLoading = uiState.isLoadingHistory,
+            errorMessage = uiState.historyErrorMessage,
+            history = uiState.permissionHistory,
+            onDismiss = onClosePermissionHistory
+        )
+    }
 }
 
 @Composable
@@ -446,19 +576,33 @@ private fun SummaryStatChip(label: String, count: Int) {
 private fun UserAccountCard(
     user: UserProfile,
     session: UserSession,
+    permissionsFocused: Boolean,
     isSubmitting: Boolean,
     onView: () -> Unit,
     onEdit: () -> Unit,
     onToggleStatus: () -> Unit,
     onSendInvite: () -> Unit,
     onManagePassword: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onConfigurePermissions: () -> Unit,
+    onCopyPermissions: () -> Unit,
+    onResetPermissions: () -> Unit,
+    onRevokePermissions: () -> Unit,
+    onViewPermissionHistory: () -> Unit
 ) {
     val isActive = user.status.equals("active", ignoreCase = true)
     val isProtectedPrimary = user.email.equals(PRIMARY_SUPER_ADMIN_EMAIL, ignoreCase = true)
     val isSelf = user.id == session.userId
     val canDelete = session.role == AppRole.SUPER_ADMIN && !isProtectedPrimary && !isSelf
-    val roleLabel = AppRole.fromWire(user.role)?.displayLabel ?: user.role.uppercase()
+    val canEditTargetPerms = session.canManagePermissions && (
+        session.role == AppRole.SUPER_ADMIN ||
+            (user.role !in listOf(AppRole.SUPER_ADMIN.wireValue, AppRole.DEPT_ADMIN.wireValue) && !isSelf)
+        )
+    val roleEnum = AppRole.fromWire(user.role) ?: AppRole.READ_ONLY
+    val roleLabel = roleEnum.displayLabel
+    val effPerms = PermissionCatalog.resolveEffectivePermissions(roleEnum, user.permissions)
+    val permSummary = PermissionCatalog.summarize(effPerms, roleEnum)
+    val presetTag = if (user.hasCustomPermissions) "Custom" else PermissionCatalog.presetLabel(user.permissionPreset ?: user.role).substringBefore("–").trim()
 
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -527,7 +671,7 @@ private fun UserAccountCard(
                 else -> "Directory Unlinked"
             }
             Text(
-                text = "$linkBadge • Created: ${user.createdAt?.take(10) ?: "-"}",
+                text = "$linkBadge • Perms: $presetTag (${permSummary.label}) • Updated: ${(user.permissionsUpdatedAt ?: user.createdAt)?.take(10) ?: "-"}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -538,38 +682,73 @@ private fun UserAccountCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                TextButton(onClick = onView) {
-                    Icon(Icons.Outlined.PersonOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Profile")
-                }
-                TextButton(onClick = onEdit, enabled = !isSubmitting) {
-                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Edit")
-                }
-                if (!isProtectedPrimary && !isSelf) {
-                    TextButton(onClick = onToggleStatus, enabled = !isSubmitting) {
-                        Icon(Icons.Outlined.PersonOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                if (canEditTargetPerms) {
+                    TextButton(onClick = onConfigurePermissions, enabled = !isSubmitting) {
+                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isActive) "Deactivate" else "Activate")
+                        Text("Permissions")
+                    }
+                    if (!isProtectedPrimary && permissionsFocused) {
+                        TextButton(onClick = onCopyPermissions, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy")
+                        }
+                        TextButton(onClick = onResetPermissions, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reset")
+                        }
+                        TextButton(onClick = onRevokePermissions, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.Block, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Revoke", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    if (permissionsFocused) {
+                        TextButton(onClick = onViewPermissionHistory, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("History")
+                        }
                     }
                 }
-                TextButton(onClick = onSendInvite, enabled = !isSubmitting) {
-                    Icon(Icons.Outlined.MailOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Invite")
-                }
-                TextButton(onClick = onManagePassword, enabled = !isSubmitting) {
-                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Password")
-                }
-                if (canDelete) {
-                    TextButton(onClick = onDelete, enabled = !isSubmitting) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                if (!permissionsFocused) {
+                    TextButton(onClick = onView) {
+                        Icon(Icons.Outlined.PersonOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                        Text("Profile")
+                    }
+                    if (session.canManageUsers) {
+                        TextButton(onClick = onEdit, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit")
+                        }
+                        if (!isProtectedPrimary && !isSelf) {
+                            TextButton(onClick = onToggleStatus, enabled = !isSubmitting) {
+                                Icon(Icons.Outlined.PersonOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isActive) "Deactivate" else "Activate")
+                            }
+                        }
+                        TextButton(onClick = onSendInvite, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.MailOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Invite")
+                        }
+                        TextButton(onClick = onManagePassword, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Password")
+                        }
+                    }
+                    if (canDelete) {
+                        TextButton(onClick = onDelete, enabled = !isSubmitting) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
@@ -581,6 +760,7 @@ private fun UserAccountCard(
 @Composable
 private fun CreateUserAccountDialog(
     initialRole: AppRole,
+    callerSession: UserSession,
     isSuperAdmin: Boolean,
     existingUsers: List<UserProfile>,
     facultyOptions: List<DirectoryPickOption>,
@@ -615,6 +795,11 @@ private fun CreateUserAccountDialog(
     var sendResetAfterCreate by remember { mutableStateOf(false) }
     var showPickerDropdown by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var showPermissionConfigurator by remember { mutableStateOf(false) }
+    var permissionPreset by remember(initialRole) { mutableStateOf(initialRole.wireValue) }
+    var customPermissions by remember(initialRole) {
+        mutableStateOf(PermissionCatalog.presetPermissions(initialRole.wireValue, initialRole))
+    }
 
     val autoUsername = if (selectedRole == AppRole.SUPER_ADMIN) {
         idValue.trim().ifEmpty { officialEmail.trim() }
@@ -664,6 +849,8 @@ private fun CreateUserAccountDialog(
                                 facultyType = ""
                                 specialization = ""
                                 validationError = null
+                                permissionPreset = role.wireValue
+                                customPermissions = PermissionCatalog.presetPermissions(role.wireValue, role)
                             },
                             label = { Text(role.displayLabel) }
                         )
@@ -832,6 +1019,38 @@ private fun CreateUserAccountDialog(
                     }
                 }
 
+                if (callerSession.canManagePermissions) {
+                    OutlinedButton(
+                        onClick = { showPermissionConfigurator = !showPermissionConfigurator },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        val sum = PermissionCatalog.summarize(customPermissions, selectedRole)
+                        Text(
+                            if (showPermissionConfigurator) "Hide Configure User Permissions (${sum.enabledCount}/${sum.totalCount})"
+                            else "Configure User Permissions (${sum.enabledCount}/${sum.totalCount})"
+                        )
+                    }
+
+                    if (showPermissionConfigurator) {
+                        PermissionConfiguratorSection(
+                            targetRole = selectedRole,
+                            callerSession = callerSession,
+                            preset = permissionPreset,
+                            permissions = customPermissions,
+                            onPresetChanged = { nextPreset, nextMap ->
+                                permissionPreset = nextPreset
+                                customPermissions = nextMap
+                            },
+                            onPermissionsChanged = { nextMap ->
+                                permissionPreset = "custom"
+                                customPermissions = nextMap
+                            }
+                        )
+                    }
+                }
+
                 val activeError = validationError ?: serverError
                 if (!activeError.isNullOrBlank()) {
                     Surface(
@@ -881,7 +1100,9 @@ private fun CreateUserAccountDialog(
                                 status = status,
                                 setupMode = setupMode,
                                 password = password,
-                                sendResetEmail = sendResetAfterCreate
+                                sendResetEmail = sendResetAfterCreate,
+                                permissionPreset = if (callerSession.canManagePermissions) permissionPreset else null,
+                                permissions = if (callerSession.canManagePermissions) customPermissions else null
                             )
                         )
                     }

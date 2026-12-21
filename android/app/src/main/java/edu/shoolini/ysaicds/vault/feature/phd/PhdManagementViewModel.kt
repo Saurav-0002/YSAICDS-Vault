@@ -209,12 +209,12 @@ class PhdManagementViewModel(
     }
 
     fun openAddScholar(session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canAddPhd) return
         _uiState.update { it.copy(editorMode = PhdEditorMode.Create, mutationError = null) }
     }
 
     fun openEditScholar(scholar: PhdScholarRecord, session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canEditPhd) return
         _uiState.update { it.copy(editorMode = PhdEditorMode.Edit(scholar), mutationError = null) }
     }
 
@@ -223,7 +223,7 @@ class PhdManagementViewModel(
     }
 
     fun requestArchiveScholar(scholar: PhdScholarRecord, session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canDeletePhd) return
         _uiState.update { it.copy(pendingArchiveScholar = scholar, mutationError = null) }
     }
 
@@ -232,7 +232,7 @@ class PhdManagementViewModel(
     }
 
     fun requestDeleteScholar(scholar: PhdScholarRecord, session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canDeletePhd) return
         _uiState.update { it.copy(pendingDeleteScholar = scholar, mutationError = null) }
     }
 
@@ -268,14 +268,15 @@ class PhdManagementViewModel(
         status: PhdScholarStatus,
         session: UserSession
     ) {
-        if (!session.role.canEditStudents) {
+        val mode = _uiState.value.editorMode ?: return
+        val allowed = if (mode is PhdEditorMode.Create) session.canAddPhd else session.canEditPhd
+        if (!allowed) {
             _uiState.update {
-                it.copy(mutationError = "Access denied: Only administrators can modify PhD scholar records.")
+                it.copy(mutationError = "Access denied: Your account does not have permission to modify PhD scholar records.")
             }
             return
         }
 
-        val mode = _uiState.value.editorMode ?: return
         val cleanReg = regNo.trim()
         val cleanName = name.trim()
         val cleanEmail = email.trim()
@@ -376,7 +377,7 @@ class PhdManagementViewModel(
         exitYear: String,
         session: UserSession
     ) {
-        if (!session.role.canEditStudents) return
+        if (!session.canEditPhd && !session.canDeletePhd) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true, mutationError = null) }
             when (val result = repository.updateScholarStatus(scholar, newStatus, reason, exitYear, session)) {
@@ -418,7 +419,7 @@ class PhdManagementViewModel(
         remarks: String,
         session: UserSession
     ) {
-        if (!session.role.canEditStudents) return
+        if (!session.canEditPhd) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true) }
             when (val result = repository.toggleSemesterProgress(scholar, semester, submitted, remarks, session)) {
@@ -451,7 +452,7 @@ class PhdManagementViewModel(
         semesterNumber: Int?,
         session: UserSession
     ) {
-        if (!session.role.canEditStudents) return
+        if (!session.canUploadPhdDocs) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true) }
             when (val result = repository.uploadVaultDocument(scholar, category, fileName, fileBytes, semesterNumber, session)) {
@@ -515,8 +516,8 @@ class PhdManagementViewModel(
     }
 
     fun importFromExcel(fileName: String, bytes: ByteArray, session: UserSession) {
-        if (!session.role.canEditStudents) {
-            _uiState.update { it.copy(actionMessage = "Access denied: Only administrators can import Excel files.") }
+        if (!session.canImportStudents && !session.canAddPhd) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to import Excel files.") }
             return
         }
         viewModelScope.launch {
@@ -578,7 +579,7 @@ class PhdManagementViewModel(
 
     fun confirmDeleteScholar(session: UserSession) {
         val target = _uiState.value.pendingDeleteScholar ?: return
-        if (!session.role.canEditStudents) return
+        if (!session.canDeletePhd) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true) }
             when (val result = repository.deleteScholar(target.regNo, session)) {

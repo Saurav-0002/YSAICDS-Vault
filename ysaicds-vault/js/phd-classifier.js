@@ -1,5 +1,5 @@
 // YSAICDS Vault - Smart Document Identifier & Auto-Classifier Engine (Multilingual & Multi-Format)
-import { VaultDB } from './db.js?v=48';
+import { VaultDB } from './db.js?v=49';
 
 export const DOCUMENT_SLOT_DEFINITIONS = [
   {

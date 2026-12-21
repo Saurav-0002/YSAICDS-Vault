@@ -148,7 +148,7 @@ fun DashboardScreen(
 
                     if (stats.isFacultyScoped) {
                         FacultyScopeBanner(assignedCount = stats.assignedStudentsCount)
-                    } else if (session.role.isReadOnly) {
+                    } else if (session.isReadOnly) {
                         ReadOnlyNoticeBanner()
                     }
 
@@ -159,21 +159,27 @@ fun DashboardScreen(
                         )
                     }
 
-                    DashboardMetricsGrid(
-                        stats = stats,
-                        onNavigate = onNavigate
-                    )
+                    if (session.canViewDashboardStats) {
+                        DashboardMetricsGrid(
+                            stats = stats,
+                            onNavigate = if (session.canUseQuickNav) onNavigate else { _ -> }
+                        )
+                    }
 
-                    QuickToolsRowCard(
-                        isSuperAdmin = session.role.canViewSystemLogs,
-                        unreadNoticesCount = unreadNotificationsCount,
-                        onOpenGlobalSearch = onOpenGlobalSearch,
-                        onOpenNotices = onOpenNotices,
-                        onOpenTemplates = onOpenTemplates,
-                        onOpenActivityLogs = onOpenActivityLogs
-                    )
+                    if (session.canUseQuickNav) {
+                        QuickToolsRowCard(
+                            isSuperAdmin = session.canViewLogs,
+                            unreadNoticesCount = unreadNotificationsCount,
+                            onOpenGlobalSearch = onOpenGlobalSearch,
+                            onOpenNotices = onOpenNotices,
+                            onOpenTemplates = onOpenTemplates,
+                            onOpenActivityLogs = onOpenActivityLogs
+                        )
+                    }
 
-                    StudentDistributionCard(stats = stats)
+                    if (session.canViewDashboardReports) {
+                        StudentDistributionCard(stats = stats)
+                    }
 
                     DashboardNoticesPreviewCard(
                         notices = notices,
@@ -181,7 +187,7 @@ fun DashboardScreen(
                         onViewAllClick = onOpenNotices
                     )
 
-                    if (session.role.canViewSystemLogs) {
+                    if (session.canViewLogs) {
                         RecentActivityLogsCard(logs = stats.recentLogs)
                     }
                 }

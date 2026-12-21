@@ -177,7 +177,7 @@ fun FacultyManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canEditFaculty = session.role.canEditFaculty
+    val canEditFaculty = session.canAddFaculty || session.canEditFaculty || session.canDeleteFaculty || session.canImportFaculty || session.canUploadFacultyDocs
     var localDocError by remember { mutableStateOf<String?>(null) }
     var docUploadTitle by remember { mutableStateOf("") }
     var showDocUploadPrompt by remember { mutableStateOf<FacultyRecord?>(null) }
@@ -532,7 +532,7 @@ private fun FacultyDirectoryListView(
                         text = "Faculty Scope: Viewing your linked faculty profile and assigned students under RLS.",
                         isWarning = false
                     )
-                } else if (session.role.isReadOnly) {
+                } else if (session.isReadOnly) {
                     FacultyNoticePill(
                         icon = Icons.Outlined.Lock,
                         text = "Read-Only Access: View profiles and download credentials only.",

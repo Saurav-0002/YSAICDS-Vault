@@ -221,8 +221,8 @@ class OperationsViewModel(
     // --- Activity Logs (Super Admin only) ---
 
     fun openActivityLogsSheet(session: UserSession) {
-        if (!session.role.canViewSystemLogs) {
-            _uiState.update { it.copy(actionMessage = "Access denied: Only Super Admin can access audit logs.") }
+        if (!session.canViewLogs) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to access audit logs.") }
             return
         }
         _uiState.update { it.copy(showActivityLogsSheet = true, isLoadingLogs = true) }

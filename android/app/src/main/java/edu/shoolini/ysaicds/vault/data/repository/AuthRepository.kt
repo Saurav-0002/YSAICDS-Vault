@@ -2,6 +2,7 @@ package edu.shoolini.ysaicds.vault.data.repository
 
 import edu.shoolini.ysaicds.vault.BuildConfig
 import edu.shoolini.ysaicds.vault.core.model.AppRole
+import edu.shoolini.ysaicds.vault.core.model.PermissionCatalog
 import edu.shoolini.ysaicds.vault.core.model.UserProfile
 import edu.shoolini.ysaicds.vault.core.model.UserSession
 import edu.shoolini.ysaicds.vault.core.supabase.EdgeFunctionClient
@@ -346,6 +347,7 @@ class SupabaseAuthRepository(
         }
 
         val resolvedEmail = profile.email.ifBlank { authEmail }
+        val resolvedPermissions = PermissionCatalog.resolveEffectivePermissions(role, profile.permissions)
         return AuthResult.Success(
             UserSession(
                 userId = userId,
@@ -360,7 +362,12 @@ class SupabaseAuthRepository(
                 linkedStudentRegNo = profile.linkedStudentRegNo.orEmpty(),
                 department = profile.department.orEmpty(),
                 designation = profile.designation.orEmpty(),
-                mobile = profile.mobile.orEmpty()
+                mobile = profile.mobile.orEmpty(),
+                permissionPreset = profile.permissionPreset?.takeIf { it.isNotBlank() } ?: role.wireValue,
+                permissions = resolvedPermissions,
+                hasCustomPermissions = profile.hasCustomPermissions,
+                permissionsUpdatedAt = profile.permissionsUpdatedAt,
+                permissionsUpdatedByName = profile.permissionsUpdatedByName.orEmpty()
             )
         )
     }

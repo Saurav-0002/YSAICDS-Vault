@@ -200,10 +200,10 @@ class SupabaseOperationsRepository(
     }
 
     override suspend fun loadActivityLogs(session: UserSession): ActivityLogsLoadResult {
-        if (!session.role.canViewSystemLogs) {
+        if (!session.canViewLogs) {
             return ActivityLogsLoadResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin can view system activity logs."
+                message = "Access denied: Your account does not have permission to view activity logs."
             )
         }
         return try {

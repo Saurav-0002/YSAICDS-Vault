@@ -20,6 +20,17 @@ data class DirectoryPickOption(
     val status: String = "active"
 )
 
+enum class UserPermissionFilter(val wireValue: String, val label: String) {
+    ALL("", "All Permissions"),
+    CUSTOM_ONLY("custom_only", "Custom Permissions"),
+    HAS_WRITE("has_write", "Has Write / Edit"),
+    PHD_ACCESS("phd_access", "PhD Access"),
+    PHD_EDIT("phd_edit", "PhD Edit/Add"),
+    STUDENT_EDIT("student_edit", "Student Edit/Add"),
+    VAULT_DELETE("vault_delete", "Delete Documents"),
+    ADMIN_MANAGE("admin_manage", "User/Perm Admin")
+}
+
 data class CreateUserAccountRequest(
     val role: AppRole,
     val fullName: String,
@@ -36,7 +47,9 @@ data class CreateUserAccountRequest(
     val status: String = "active",
     val setupMode: AccountSetupMode = AccountSetupMode.PASSWORD,
     val password: String = "",
-    val sendResetEmail: Boolean = false
+    val sendResetEmail: Boolean = false,
+    val permissionPreset: String? = null,
+    val permissions: Map<String, Boolean>? = null
 )
 
 data class UpdateUserAccountRequest(

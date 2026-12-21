@@ -1,5 +1,14 @@
-import { VaultDB } from './db.js?v=48';
-import { Auth } from './auth.js?v=46';
+import { VaultDB } from './db.js?v=49';
+import { Auth } from './auth.js?v=47';
+import {
+  PERMISSION_PRESETS,
+  PERMISSION_KEYS,
+  resolveEffectivePermissions,
+  summarizePermissions,
+  getPresetLabel,
+  renderPermissionConfiguratorHtml,
+  bindPermissionConfigurator
+} from './permissions.js?v=1';
 
 const ROLE_LABELS = {
   super_admin: 'Super Admin',
@@ -61,6 +70,17 @@ function formatDateShort(iso) {
   }
 }
 
+function formatDateTimeShort(iso) {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+  } catch (_) {
+    return '-';
+  }
+}
+
 function renderLinkedBadge(u) {
   if (u.linkedFacultyId) return `<span class="badge badge-primary" style="font-size:0.72rem;">Faculty: ${escHtml(u.linkedFacultyId)}</span>`;
   if (u.linkedStaffId) return `<span class="badge badge-info" style="font-size:0.72rem;">Staff: ${escHtml(u.linkedStaffId)}</span>`;
@@ -69,16 +89,40 @@ function renderLinkedBadge(u) {
   return '<span class="text-muted" style="font-size:0.78rem;">Directory Unlinked</span>';
 }
 
-function renderUsersRows(users, session) {
+function renderAssignedPermissionsSummary(u) {
+  const effective = resolveEffectivePermissions(u);
+  const summary = summarizePermissions(effective, u.role);
+  const presetLabel = u.hasCustomPermissions ? 'Custom Access' : getPresetLabel(u.permissionPreset || u.role).split('–')[0].trim();
+  const badgeClass = u.role === 'super_admin'
+    ? 'badge-danger'
+    : (u.hasCustomPermissions ? 'badge-warning' : (u.role === 'read_only' ? 'badge-secondary' : 'badge-info'));
+  return `
+    <div>
+      <span class="badge ${badgeClass}" style="font-size:0.72rem;">${escHtml(presetLabel)}</span>
+      ${u.hasCustomPermissions ? '<span class="badge badge-primary" style="font-size:0.68rem; margin-left:0.2rem;">CUSTOM</span>' : ''}
+    </div>
+    <div class="text-muted" style="font-size:0.75rem; margin-top:0.2rem;">
+      <strong>${summary.enabled}/${summary.total}</strong> permissions
+    </div>
+  `;
+}
+
+function renderUsersRows(users, session, activeTab = 'users') {
   if (!users.length) {
-    return `<tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">No user accounts match your search/filter criteria.</td></tr>`;
+    return `<tr><td colspan="6" class="text-center text-muted" style="padding:2rem;">No user accounts match your search/filter criteria.</td></tr>`;
   }
   const isSuperAdmin = session.role === 'super_admin';
+  const canManageUsers = isSuperAdmin || Auth.hasPermission('admin.users.manage');
+  const canManagePerms = isSuperAdmin || Auth.hasPermission('admin.permissions.manage');
 
   return users.map(u => {
     const isProtectedPrimary = String(u.email || '').toLowerCase() === 'saurabhsharma7707@gmail.com';
     const isSelf = u.id === session.id;
     const canDelete = isSuperAdmin && !isProtectedPrimary && !isSelf;
+    const canEditTargetPerms = canManagePerms && (isSuperAdmin || (!['super_admin', 'dept_admin'].includes(u.role) && !isSelf));
+    const permUpdatedMeta = u.permissionsUpdatedAt
+      ? `${formatDateShort(u.permissionsUpdatedAt)}${u.permissionsUpdatedByName ? ` • ${u.permissionsUpdatedByName}` : ''}`
+      : formatDateShort(u.createdAt);
 
     return `
       <tr>
@@ -91,36 +135,62 @@ function renderUsersRows(users, session) {
           <div class="text-muted" style="font-size:0.78rem;">${escHtml(u.email)}</div>
           ${u.department || u.designation ? `<div class="text-muted" style="font-size:0.74rem;">${escHtml([u.designation, u.department].filter(Boolean).join(' • '))}</div>` : ''}
         </td>
-        <td><span class="badge ${roleBadgeClass(u.role)}">${escHtml(ROLE_LABELS[u.role] || String(u.role || '').toUpperCase())}</span></td>
         <td>
-          <span class="badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}">
-            ${u.status === 'active' ? 'ACTIVE' : 'INACTIVE'}
-          </span>
+          <span class="badge ${roleBadgeClass(u.role)}">${escHtml(ROLE_LABELS[u.role] || String(u.role || '').toUpperCase())}</span>
+          <div style="margin-top:0.25rem;">
+            <span class="badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}" style="font-size:0.68rem;">
+              ${u.status === 'active' ? 'ACTIVE' : 'INACTIVE'}
+            </span>
+          </div>
         </td>
-        <td style="font-size:0.82rem; white-space:nowrap;">${formatDateShort(u.createdAt)}</td>
+        <td>${renderAssignedPermissionsSummary(u)}</td>
+        <td style="font-size:0.78rem; white-space:nowrap;">${escHtml(permUpdatedMeta)}</td>
         <td class="text-right">
           <div class="flex gap-1 justify-end flex-wrap">
-            <button class="btn btn-secondary btn-sm um-view-btn" data-id="${escHtml(u.id)}" title="View Account Profile">
-              <i class="fas fa-id-card"></i>
-            </button>
-            <button class="btn btn-secondary btn-sm um-edit-btn" data-id="${escHtml(u.id)}" title="Edit Account & Role">
-              <i class="fas fa-user-edit"></i>
-            </button>
-            ${!isProtectedPrimary && !isSelf ? `
-              <button class="btn btn-secondary btn-sm um-toggle-btn" data-id="${escHtml(u.id)}" title="${u.status === 'active' ? 'Deactivate Account' : 'Activate Account'}">
-                <i class="fas ${u.status === 'active' ? 'fa-user-slash' : 'fa-user-check'}"></i>
+            ${canEditTargetPerms ? `
+              <button class="btn btn-primary btn-sm um-perm-btn" data-id="${escHtml(u.id)}" title="Configure / Edit Permissions">
+                <i class="fas fa-sliders-h"></i>${activeTab === 'permissions' ? ' Configure' : ''}
+              </button>
+              ${!isProtectedPrimary ? `
+                <button class="btn btn-secondary btn-sm um-copy-perm-btn" data-id="${escHtml(u.id)}" title="Copy Permissions from Another User">
+                  <i class="fas fa-copy"></i>
+                </button>
+                <button class="btn btn-secondary btn-sm um-reset-perm-btn" data-id="${escHtml(u.id)}" title="Reset to Default Role Permissions">
+                  <i class="fas fa-undo"></i>
+                </button>
+                <button class="btn btn-warning btn-sm um-revoke-perm-btn" data-id="${escHtml(u.id)}" title="Revoke All Custom Permissions">
+                  <i class="fas fa-ban"></i>
+                </button>
+              ` : ''}
+              <button class="btn btn-secondary btn-sm um-perm-history-btn" data-id="${escHtml(u.id)}" title="View Permission History">
+                <i class="fas fa-history"></i>
               </button>
             ` : ''}
-            <button class="btn btn-secondary btn-sm um-invite-btn" data-id="${escHtml(u.id)}" title="Send Invitation Email">
-              <i class="fas fa-envelope-open-text"></i>
-            </button>
-            <button class="btn btn-secondary btn-sm um-reset-btn" data-id="${escHtml(u.id)}" title="Reset or Set Password">
-              <i class="fas fa-key"></i>
-            </button>
-            ${canDelete ? `
-              <button class="btn btn-danger btn-sm um-delete-btn" data-id="${escHtml(u.id)}" title="Delete Login Account">
-                <i class="fas fa-trash-alt"></i>
+            ${activeTab !== 'permissions' ? `
+              <button class="btn btn-secondary btn-sm um-view-btn" data-id="${escHtml(u.id)}" title="View Account Profile">
+                <i class="fas fa-id-card"></i>
               </button>
+              ${canManageUsers ? `
+                <button class="btn btn-secondary btn-sm um-edit-btn" data-id="${escHtml(u.id)}" title="Edit Account & Role">
+                  <i class="fas fa-user-edit"></i>
+                </button>
+                ${!isProtectedPrimary && !isSelf ? `
+                  <button class="btn btn-secondary btn-sm um-toggle-btn" data-id="${escHtml(u.id)}" title="${u.status === 'active' ? 'Deactivate Account' : 'Activate Account'}">
+                    <i class="fas ${u.status === 'active' ? 'fa-user-slash' : 'fa-user-check'}"></i>
+                  </button>
+                ` : ''}
+                <button class="btn btn-secondary btn-sm um-invite-btn" data-id="${escHtml(u.id)}" title="Send Invitation Email">
+                  <i class="fas fa-envelope-open-text"></i>
+                </button>
+                <button class="btn btn-secondary btn-sm um-reset-btn" data-id="${escHtml(u.id)}" title="Reset or Set Password">
+                  <i class="fas fa-key"></i>
+                </button>
+              ` : ''}
+              ${canDelete ? `
+                <button class="btn btn-danger btn-sm um-delete-btn" data-id="${escHtml(u.id)}" title="Delete Login Account">
+                  <i class="fas fa-trash-alt"></i>
+                </button>
+              ` : ''}
             ` : ''}
           </div>
         </td>
@@ -145,33 +215,47 @@ export async function renderUserManagementView(session) {
 
   const total = users.length;
   const activeCount = users.filter(u => u.status === 'active').length;
+  const customPermCount = users.filter(u => u.hasCustomPermissions).length;
   const facultyCount = users.filter(u => u.role === 'faculty').length;
   const staffCount = users.filter(u => u.role === 'staff').length;
   const studentCount = users.filter(u => u.role === 'student').length;
   const isSuperAdmin = session.role === 'super_admin';
+  const canManageUsers = isSuperAdmin || Auth.hasPermission('admin.users.manage');
+  const canManagePerms = isSuperAdmin || Auth.hasPermission('admin.permissions.manage');
+  const initialTab = (!canManageUsers && canManagePerms)
+    ? 'permissions'
+    : (window.__vaultUmActiveTab === 'permissions' && canManagePerms ? 'permissions' : 'users');
+  window.__vaultUmActiveTab = initialTab;
 
   return `
     <div class="panel animate-fade-in">
       <div class="panel-header flex-wrap gap-2">
         <div>
-          <h3 class="panel-title"><i class="fas fa-users-cog"></i> User Account Management</h3>
+          <h3 class="panel-title"><i class="fas fa-users-cog"></i> User Account &amp; Permission Management</h3>
           <p class="text-muted" style="font-size:0.85rem; margin-top:0.25rem;">
-            Create and manage synchronized Web &amp; Android accounts. Faculty &amp; Staff sign in with Employee ID; Students sign in with Registration Number.
+            Create accounts and customize granular module &amp; action permissions per user across Web &amp; Android.
           </p>
         </div>
         <div class="flex gap-2 flex-wrap">
-          <button class="btn btn-primary btn-sm um-quick-create" data-role="faculty">
-            <i class="fas fa-chalkboard-teacher"></i> Create Faculty Account
-          </button>
-          <button class="btn btn-secondary btn-sm um-quick-create" data-role="staff">
-            <i class="fas fa-user-shield"></i> Create Staff Account
-          </button>
-          <button class="btn btn-secondary btn-sm um-quick-create" data-role="student">
-            <i class="fas fa-user-graduate"></i> Create Student Account
-          </button>
-          <button id="um-add-generic-btn" class="btn btn-secondary btn-sm">
-            <i class="fas fa-plus"></i> Other Role
-          </button>
+          ${canManageUsers ? `
+            <button class="btn btn-primary btn-sm um-quick-create" data-role="faculty">
+              <i class="fas fa-chalkboard-teacher"></i> Create Faculty Account
+            </button>
+            <button class="btn btn-secondary btn-sm um-quick-create" data-role="staff">
+              <i class="fas fa-user-shield"></i> Create Staff Account
+            </button>
+            <button class="btn btn-secondary btn-sm um-quick-create" data-role="student">
+              <i class="fas fa-user-graduate"></i> Create Student Account
+            </button>
+            <button id="um-add-generic-btn" class="btn btn-secondary btn-sm">
+              <i class="fas fa-plus"></i> Other Role
+            </button>
+          ` : ''}
+          ${canManagePerms ? `
+            <button id="um-global-perm-history-btn" class="btn btn-secondary btn-sm">
+              <i class="fas fa-history"></i> Permission Audit History
+            </button>
+          ` : ''}
         </div>
       </div>
 
@@ -181,7 +265,7 @@ export async function renderUserManagementView(session) {
         </div>
       ` : ''}
 
-      <div class="dashboard-grid" style="margin-top:1.25rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
+      <div class="dashboard-grid" style="margin-top:1.25rem; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));">
         <div class="widget-card">
           <div class="widget-info"><span class="widget-title">Total Users</span><span class="widget-value">${total}</span></div>
           <div class="widget-icon primary"><i class="fas fa-users"></i></div>
@@ -189,6 +273,10 @@ export async function renderUserManagementView(session) {
         <div class="widget-card">
           <div class="widget-info"><span class="widget-title">Active</span><span class="widget-value">${activeCount}</span></div>
           <div class="widget-icon success"><i class="fas fa-user-check"></i></div>
+        </div>
+        <div class="widget-card">
+          <div class="widget-info"><span class="widget-title">Custom Permissions</span><span class="widget-value">${customPermCount}</span></div>
+          <div class="widget-icon warning"><i class="fas fa-sliders-h"></i></div>
         </div>
         <div class="widget-card">
           <div class="widget-info"><span class="widget-title">Faculty Users</span><span class="widget-value">${facultyCount}</span></div>
@@ -204,13 +292,26 @@ export async function renderUserManagementView(session) {
         </div>
       </div>
 
-      <div class="flex gap-2 flex-wrap align-center" style="margin-top:1.25rem; background:var(--background); padding:0.9rem; border-radius:var(--radius-md);">
-        <div style="flex:2; min-width:220px; position:relative;">
+      <div class="um-tabs-bar">
+        ${canManageUsers ? `
+          <button type="button" class="um-tab-btn ${initialTab === 'users' ? 'active' : ''}" data-um-tab="users">
+            <i class="fas fa-users"></i> User Accounts Directory
+          </button>
+        ` : ''}
+        ${canManagePerms ? `
+          <button type="button" class="um-tab-btn ${initialTab === 'permissions' ? 'active' : ''}" data-um-tab="permissions">
+            <i class="fas fa-user-lock"></i> Manage Permissions (65 Controls)
+          </button>
+        ` : ''}
+      </div>
+
+      <div class="flex gap-2 flex-wrap align-center" style="margin-top:1rem; background:var(--background); padding:0.9rem; border-radius:var(--radius-md);">
+        <div style="flex:2; min-width:210px; position:relative;">
           <input type="text" id="um-search-input" class="form-control" placeholder="Search Name, Username, Employee ID, Reg No, or Email..." style="padding-left:2.2rem;">
           <i class="fas fa-search" style="position:absolute; left:0.8rem; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
         </div>
-        <select id="um-role-filter" class="form-control" style="flex:1; min-width:160px; padding-left:0.9rem;">
-          <option value="">All Roles</option>
+        <select id="um-role-filter" class="form-control" style="flex:1; min-width:140px; padding-left:0.9rem;">
+          <option value="">All Account Types</option>
           ${isSuperAdmin ? '<option value="super_admin">Super Admin</option>' : ''}
           ${isSuperAdmin ? '<option value="dept_admin">Department Admin</option>' : ''}
           <option value="faculty">Faculty</option>
@@ -218,10 +319,20 @@ export async function renderUserManagementView(session) {
           <option value="read_only">Read Only</option>
           <option value="student">Student</option>
         </select>
-        <select id="um-status-filter" class="form-control" style="flex:1; min-width:140px; padding-left:0.9rem;">
+        <select id="um-status-filter" class="form-control" style="flex:1; min-width:130px; padding-left:0.9rem;">
           <option value="">All Statuses</option>
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
+        </select>
+        <select id="um-perm-filter" class="form-control" style="flex:1; min-width:170px; padding-left:0.9rem;">
+          <option value="">All Permission Profiles</option>
+          <option value="custom_only">Custom Permissions Only</option>
+          <option value="has_write">Has Write / Edit / Delete Access</option>
+          <option value="phd_access">Has PhD Module Access</option>
+          <option value="phd_edit">Can Add / Edit PhD Scholars</option>
+          <option value="student_edit">Can Add / Edit Students</option>
+          <option value="vault_delete">Can Delete Documents</option>
+          <option value="admin_manage">Has User / Permission Admin</option>
         </select>
       </div>
 
@@ -229,16 +340,16 @@ export async function renderUserManagementView(session) {
         <table class="data-table">
           <thead>
             <tr>
-              <th>Login Username / Linked ID</th>
-              <th>Name &amp; Official Email</th>
-              <th>Role</th>
-              <th>Status</th>
-              <th>Created</th>
+              <th>Employee ID / Reg No</th>
+              <th>User Name &amp; Dept</th>
+              <th>Account Type &amp; Status</th>
+              <th>Assigned Permissions</th>
+              <th>Last Updated</th>
               <th class="text-right">Actions</th>
             </tr>
           </thead>
           <tbody id="um-users-tbody">
-            ${renderUsersRows(users, session)}
+            ${renderUsersRows(users, session, initialTab)}
           </tbody>
         </table>
       </div>
@@ -250,15 +361,27 @@ export async function bindUserManagementEvents(appController, UI) {
   const session = Auth.getCurrentSession();
   if (!session) return;
   const isSuperAdmin = session.role === 'super_admin';
+  const canManagePerms = isSuperAdmin || Auth.hasPermission('admin.permissions.manage');
 
   const getFilteredUsers = () => {
     const q = (document.getElementById('um-search-input')?.value || '').toLowerCase().trim();
     const roleFilter = document.getElementById('um-role-filter')?.value || '';
     const statusFilter = document.getElementById('um-status-filter')?.value || '';
+    const permFilter = document.getElementById('um-perm-filter')?.value || '';
     const all = window.__vaultUsersCache || [];
     return all.filter(u => {
       if (roleFilter && u.role !== roleFilter) return false;
       if (statusFilter && u.status !== statusFilter) return false;
+      if (permFilter) {
+        const eff = resolveEffectivePermissions(u);
+        if (permFilter === 'custom_only' && !u.hasCustomPermissions) return false;
+        if (permFilter === 'has_write' && !(eff['students.edit'] || eff['phd.edit'] || eff['faculty.edit'] || eff['staff.edit'] || eff['vault.upload'] || eff['vault.delete'])) return false;
+        if (permFilter === 'phd_access' && !eff['phd.view']) return false;
+        if (permFilter === 'phd_edit' && !(eff['phd.add'] || eff['phd.edit'] || eff['phd.delete'])) return false;
+        if (permFilter === 'student_edit' && !(eff['students.add'] || eff['students.edit'] || eff['students.delete'])) return false;
+        if (permFilter === 'vault_delete' && !(eff['vault.delete'] || eff['phd.docs.delete'] || eff['students.docs.delete'])) return false;
+        if (permFilter === 'admin_manage' && !(eff['admin.users.manage'] || eff['admin.permissions.manage'])) return false;
+      }
       if (!q) return true;
       return [
         u.name,
@@ -269,7 +392,8 @@ export async function bindUserManagementEvents(appController, UI) {
         u.linkedStaffId,
         u.linkedStudentRegNo,
         u.department,
-        u.designation
+        u.designation,
+        u.permissionPreset
       ].some(v => String(v || '').toLowerCase().includes(q));
     });
   };
@@ -277,12 +401,22 @@ export async function bindUserManagementEvents(appController, UI) {
   const refreshTableOnly = () => {
     const tbody = document.getElementById('um-users-tbody');
     if (tbody) {
-      tbody.innerHTML = renderUsersRows(getFilteredUsers(), session);
+      const tab = window.__vaultUmActiveTab || 'users';
+      tbody.innerHTML = renderUsersRows(getFilteredUsers(), session, tab);
       bindRowButtons();
     }
   };
 
-  ['um-search-input', 'um-role-filter', 'um-status-filter'].forEach(id => {
+  document.querySelectorAll('[data-um-tab]').forEach(btn => {
+    btn.onclick = () => {
+      const nextTab = btn.getAttribute('data-um-tab') || 'users';
+      window.__vaultUmActiveTab = nextTab;
+      document.querySelectorAll('[data-um-tab]').forEach(b => b.classList.toggle('active', b === btn));
+      refreshTableOnly();
+    };
+  });
+
+  ['um-search-input', 'um-role-filter', 'um-status-filter', 'um-perm-filter'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
       el.addEventListener(id === 'um-search-input' ? 'input' : 'change', refreshTableOnly);
@@ -414,6 +548,24 @@ export async function bindUserManagementEvents(appController, UI) {
           </label>
         </div>
 
+        ${canManagePerms ? `
+          <div class="form-group" style="margin-top:0.35rem;">
+            <label class="form-label" style="display:flex; align-items:center; gap:0.45rem;">
+              <i class="fas fa-user-lock text-primary"></i>
+              <span>Configure User Permissions</span>
+            </label>
+            <div id="um-c-perm-container">
+              ${renderPermissionConfiguratorHtml({
+                idPrefix: 'um-c-perm',
+                targetRole: initialRole,
+                preset: initialRole,
+                callerSession: session,
+                expandFirst: false
+              })}
+            </div>
+          </div>
+        ` : ''}
+
         <div id="um-c-error" class="d-none" role="alert" style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:0.65rem 0.85rem; border-radius:var(--radius-sm); font-size:0.84rem; font-weight:500;"></div>
 
         <div class="flex justify-end gap-2" style="margin-top:0.9rem;">
@@ -451,6 +603,14 @@ export async function bindUserManagementEvents(appController, UI) {
     const setupSel = document.getElementById('um-c-setup-mode');
     const pwdWrap = document.getElementById('um-c-password-wrap');
     const pwdInput = document.getElementById('um-c-password');
+    const permContainer = document.getElementById('um-c-perm-container');
+    const permController = permContainer
+      ? bindPermissionConfigurator(permContainer, {
+          idPrefix: 'um-c-perm',
+          targetRole: initialRole,
+          callerSession: session
+        })
+      : null;
 
     document.querySelectorAll('.um-toggle-input-pwd').forEach(btn => {
       btn.onclick = () => {
@@ -583,6 +743,9 @@ export async function bindUserManagementEvents(appController, UI) {
     roleSel.onchange = () => {
       clearModalInlineError(errBox);
       syncRoleUi();
+      if (permController) {
+        permController.setRoleAndPreset(roleSel.value, roleSel.value);
+      }
     };
     [idInput, nameInput, emailInput, pwdInput].forEach(inp => {
       if (inp) inp.addEventListener('input', () => clearModalInlineError(errBox));
@@ -664,6 +827,7 @@ export async function bindUserManagementEvents(appController, UI) {
       submitBtn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Creating Account...`;
 
       try {
+        const permState = permController ? permController.getState() : null;
         const payload = {
           role,
           fullName,
@@ -681,6 +845,7 @@ export async function bindUserManagementEvents(appController, UI) {
           setupMode,
           password: setupMode === 'password' ? password : '',
           sendResetEmail: Boolean(document.getElementById('um-c-send-reset-check')?.checked),
+          ...(permState ? { permissionPreset: permState.preset, permissions: permState.permissions } : {}),
           redirectTo: `${window.location.origin}${window.location.pathname}`
         };
 
@@ -708,8 +873,278 @@ export async function bindUserManagementEvents(appController, UI) {
     addGenericBtn.onclick = () => openCreateAccountModal(isSuperAdmin ? 'dept_admin' : 'read_only');
   }
 
+  const openPermissionHistoryModal = async (targetUser = null) => {
+    UI.openModal(
+      targetUser ? `Permission Audit History: ${escHtml(targetUser.name)}` : 'System Permission Audit History',
+      `<div class="text-center p-4"><i class="fas fa-spinner fa-spin" style="font-size:1.75rem; color:var(--primary);"></i><p class="text-muted" style="margin-top:0.5rem;">Loading permission audit trail...</p></div>`
+    );
+    try {
+      const history = await VaultDB.listPermissionAuditHistory(targetUser?.id || null, 100);
+      const listHtml = history.length === 0
+        ? `<div class="text-center text-muted" style="padding:2rem;">No permission audit history entries recorded yet.</div>`
+        : history.map(item => `
+            <div class="perm-history-item">
+              <div class="flex justify-between align-center flex-wrap gap-1">
+                <div>
+                  <span class="badge badge-primary" style="font-size:0.72rem;">${escHtml(item.action || 'UPDATED')}</span>
+                  <strong style="margin-left:0.35rem;">${escHtml(item.target_name || item.target_username)}</strong>
+                  <span class="text-muted" style="font-size:0.78rem;">(${escHtml(item.target_username)})</span>
+                </div>
+                <span class="text-muted" style="font-size:0.76rem;">${escHtml(formatDateTimeShort(item.created_at))}</span>
+              </div>
+              <div style="font-size:0.84rem; margin-top:0.35rem;">${escHtml(item.summary || '')}</div>
+              <div class="text-muted" style="font-size:0.76rem; margin-top:0.25rem;">
+                Changed by: <strong>${escHtml(item.admin_name || item.admin_username || 'Administrator')}</strong>
+                &bull; Preset: <code>${escHtml(item.previous_preset || '-')}</code> &rarr; <code>${escHtml(item.new_preset || '-')}</code>
+              </div>
+            </div>
+          `).join('');
+
+      UI.openModal(
+        targetUser ? `Permission Audit History: ${escHtml(targetUser.name)}` : 'System Permission Audit History',
+        `
+          <div class="flex flex-column gap-2" style="max-height:65vh; overflow-y:auto;">
+            ${listHtml}
+          </div>
+          <div class="flex justify-end" style="margin-top:0.9rem;">
+            <button type="button" class="btn btn-secondary" id="um-hist-close">Close</button>
+          </div>
+        `
+      );
+      document.getElementById('um-hist-close').onclick = () => UI.closeModal();
+    } catch (err) {
+      UI.openModal('Permission History Error', `<p class="text-danger">${escHtml(safeUiErrorMessage(err))}</p><div class="flex justify-end"><button class="btn btn-secondary" id="um-hist-err-close">Close</button></div>`);
+      document.getElementById('um-hist-err-close').onclick = () => UI.closeModal();
+    }
+  };
+
+  const globalHistBtn = document.getElementById('um-global-perm-history-btn');
+  if (globalHistBtn) {
+    globalHistBtn.onclick = () => openPermissionHistoryModal(null);
+  }
+
+  const openCopyPermissionsModal = (targetUser) => {
+    const allUsers = (window.__vaultUsersCache || []).filter(x => x.id !== targetUser.id);
+    UI.openModal(`Copy Permissions to ${escHtml(targetUser.name)}`, `
+      <form id="um-copy-perm-form" class="flex flex-column gap-3">
+        <p class="text-muted" style="font-size:0.86rem; margin:0;">
+          Select another user whose effective permissions you want to copy to <strong>${escHtml(targetUser.name)}</strong> (${escHtml(ROLE_LABELS[targetUser.role] || targetUser.role)}).
+          ${targetUser.role === 'read_only' ? '<br><strong>Note:</strong> Read-Only guard will keep write permissions blocked.' : ''}
+        </p>
+        <div class="form-group">
+          <label class="form-label">Source User Account *</label>
+          <select id="um-cp-source" class="form-control" style="padding-left:0.9rem;" required>
+            <option value="">-- Choose source user --</option>
+            ${allUsers.map(src => {
+              const sSum = summarizePermissions(resolveEffectivePermissions(src), src.role);
+              return `<option value="${escHtml(src.id)}">${escHtml(src.name)} (${escHtml(src.username)}) — ${escHtml(ROLE_LABELS[src.role] || src.role)} [${sSum.enabled}/${sSum.total}]</option>`;
+            }).join('')}
+          </select>
+        </div>
+        <div id="um-copy-err" class="d-none" role="alert" style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:0.65rem 0.85rem; border-radius:var(--radius-sm); font-size:0.84rem;"></div>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn btn-secondary" id="um-copy-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="um-copy-submit"><i class="fas fa-copy"></i> Copy Permissions</button>
+        </div>
+      </form>
+    `);
+    document.getElementById('um-copy-cancel').onclick = () => UI.closeModal();
+    const errBox = document.getElementById('um-copy-err');
+    document.getElementById('um-copy-perm-form').onsubmit = async (e) => {
+      e.preventDefault();
+      clearModalInlineError(errBox);
+      const sourceId = document.getElementById('um-cp-source').value;
+      if (!sourceId) return;
+      const btn = document.getElementById('um-copy-submit');
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Copying...`;
+      try {
+        const res = await VaultDB.copyUserPermissions(targetUser.id, sourceId);
+        appController.showToast(escHtml(res.message), 'success');
+        UI.closeModal();
+        await appController.navigateTo('admin_users');
+      } catch (err) {
+        const msg = safeUiErrorMessage(err);
+        showModalInlineError(errBox, msg);
+        appController.showToast(escHtml(msg), 'danger');
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fas fa-copy"></i> Copy Permissions`;
+      }
+    };
+  };
+
+  const openPermissionManagerModal = (u) => {
+    const effective = resolveEffectivePermissions(u);
+    const isProtectedPrimary = String(u.email || '').toLowerCase() === 'saurabhsharma7707@gmail.com';
+    const currentPreset = u.hasCustomPermissions ? 'custom' : (u.permissionPreset || u.role);
+
+    UI.openModal(`Configure Permissions: ${escHtml(u.name)}`, `
+      <div class="flex flex-column gap-3">
+        <div class="flex justify-between align-center flex-wrap gap-2" style="background:var(--background); padding:0.75rem 0.9rem; border-radius:var(--radius-sm); font-size:0.84rem;">
+          <div>
+            <strong>${escHtml(u.name)}</strong> &bull;
+            <code style="color:var(--primary);">${escHtml(u.username)}</code> &bull;
+            <span class="badge ${roleBadgeClass(u.role)}">${escHtml(ROLE_LABELS[u.role] || u.role)}</span>
+          </div>
+          <div class="flex gap-1 flex-wrap">
+            ${!isProtectedPrimary ? `
+              <button type="button" class="btn btn-secondary btn-xs" id="um-pm-copy"><i class="fas fa-copy"></i> Copy from User</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="um-pm-reset"><i class="fas fa-undo"></i> Reset Defaults</button>
+              <button type="button" class="btn btn-warning btn-xs" id="um-pm-revoke"><i class="fas fa-ban"></i> Revoke All</button>
+            ` : ''}
+            <button type="button" class="btn btn-secondary btn-xs" id="um-pm-history"><i class="fas fa-history"></i> History</button>
+          </div>
+        </div>
+
+        <div id="um-pm-cfg-host">
+          ${renderPermissionConfiguratorHtml({
+            idPrefix: 'um-pm',
+            targetRole: u.role,
+            preset: currentPreset,
+            permissions: effective,
+            callerSession: session,
+            expandFirst: true
+          })}
+        </div>
+
+        <div id="um-pm-error" class="d-none" role="alert" style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:0.65rem 0.85rem; border-radius:var(--radius-sm); font-size:0.84rem;"></div>
+
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn btn-secondary" id="um-pm-cancel">Close</button>
+          ${!isProtectedPrimary ? `
+            <button type="button" class="btn btn-primary" id="um-pm-save">
+              <i class="fas fa-save"></i> Save User Permissions
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `);
+
+    document.getElementById('um-pm-cancel').onclick = () => UI.closeModal();
+    const errBox = document.getElementById('um-pm-error');
+    const host = document.getElementById('um-pm-cfg-host');
+    const ctrl = bindPermissionConfigurator(host, {
+      idPrefix: 'um-pm',
+      targetRole: u.role,
+      callerSession: session
+    });
+
+    const copyBtn = document.getElementById('um-pm-copy');
+    if (copyBtn) copyBtn.onclick = () => openCopyPermissionsModal(u);
+
+    const histBtn = document.getElementById('um-pm-history');
+    if (histBtn) histBtn.onclick = () => openPermissionHistoryModal(u);
+
+    const resetBtn = document.getElementById('um-pm-reset');
+    if (resetBtn) {
+      resetBtn.onclick = async () => {
+        if (!confirm(`Reset ${u.name}'s permissions to default "${ROLE_LABELS[u.role] || u.role}" preset?`)) return;
+        try {
+          const res = await VaultDB.resetUserPermissions(u.id);
+          appController.showToast(escHtml(res.message), 'success');
+          UI.closeModal();
+          await appController.navigateTo('admin_users');
+        } catch (err) {
+          showModalInlineError(errBox, safeUiErrorMessage(err));
+        }
+      };
+    }
+
+    const revokeBtn = document.getElementById('um-pm-revoke');
+    if (revokeBtn) {
+      revokeBtn.onclick = async () => {
+        if (!confirm(`WARNING: Revoke ALL module and action permissions for "${u.name}"? They will lose access to protected modules until re-granted.`)) return;
+        try {
+          const res = await VaultDB.revokeUserPermissions(u.id);
+          appController.showToast(escHtml(res.message), 'warning');
+          UI.closeModal();
+          await appController.navigateTo('admin_users');
+        } catch (err) {
+          showModalInlineError(errBox, safeUiErrorMessage(err));
+        }
+      };
+    }
+
+    const saveBtn = document.getElementById('um-pm-save');
+    if (saveBtn) {
+      let saving = false;
+      saveBtn.onclick = async () => {
+        if (saving) return;
+        clearModalInlineError(errBox);
+        const state = ctrl.getState();
+        saving = true;
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Saving Permissions...`;
+        try {
+          const res = await VaultDB.updateUserPermissions(u.id, state.preset, state.permissions);
+          appController.showToast(escHtml(res.message), 'success');
+          UI.closeModal();
+          await appController.navigateTo('admin_users');
+        } catch (err) {
+          const msg = safeUiErrorMessage(err, 'Unable to save user permissions.');
+          showModalInlineError(errBox, msg);
+          appController.showToast(escHtml(msg), 'danger');
+          saving = false;
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = `<i class="fas fa-save"></i> Save User Permissions`;
+        }
+      };
+    }
+  };
+
   function bindRowButtons() {
     const findUser = (id) => (window.__vaultUsersCache || []).find(u => u.id === id);
+
+    document.querySelectorAll('.um-perm-btn').forEach(btn => {
+      btn.onclick = () => {
+        const u = findUser(btn.getAttribute('data-id'));
+        if (u) openPermissionManagerModal(u);
+      };
+    });
+
+    document.querySelectorAll('.um-copy-perm-btn').forEach(btn => {
+      btn.onclick = () => {
+        const u = findUser(btn.getAttribute('data-id'));
+        if (u) openCopyPermissionsModal(u);
+      };
+    });
+
+    document.querySelectorAll('.um-reset-perm-btn').forEach(btn => {
+      btn.onclick = async () => {
+        const u = findUser(btn.getAttribute('data-id'));
+        if (!u) return;
+        if (!confirm(`Reset ${u.name}'s permissions back to default ${ROLE_LABELS[u.role] || u.role} permissions?`)) return;
+        try {
+          const res = await VaultDB.resetUserPermissions(u.id);
+          appController.showToast(escHtml(res.message), 'success');
+          await appController.navigateTo('admin_users');
+        } catch (err) {
+          appController.showToast(escHtml(safeUiErrorMessage(err)), 'danger');
+        }
+      };
+    });
+
+    document.querySelectorAll('.um-revoke-perm-btn').forEach(btn => {
+      btn.onclick = async () => {
+        const u = findUser(btn.getAttribute('data-id'));
+        if (!u) return;
+        if (!confirm(`CONFIRM REVOCATION: Revoke ALL custom and module permissions for "${u.name}" (${u.username})?`)) return;
+        try {
+          const res = await VaultDB.revokeUserPermissions(u.id);
+          appController.showToast(escHtml(res.message), 'warning');
+          await appController.navigateTo('admin_users');
+        } catch (err) {
+          appController.showToast(escHtml(safeUiErrorMessage(err)), 'danger');
+        }
+      };
+    });
+
+    document.querySelectorAll('.um-perm-history-btn').forEach(btn => {
+      btn.onclick = () => {
+        const u = findUser(btn.getAttribute('data-id'));
+        if (u) openPermissionHistoryModal(u);
+      };
+    });
 
     document.querySelectorAll('.um-view-btn').forEach(btn => {
       btn.onclick = () => {

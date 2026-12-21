@@ -159,10 +159,10 @@ class SupabasePhdRepository(
         scholar: PhdScholarRecord,
         session: UserSession
     ): PhdMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canAddPhd) {
             return PhdMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can add PhD scholars."
+                message = "Access denied: Your account does not have permission to add PhD scholars."
             )
         }
 
@@ -208,10 +208,10 @@ class SupabasePhdRepository(
         scholar: PhdScholarRecord,
         session: UserSession
     ): PhdMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canEditPhd) {
             return PhdMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can edit PhD scholars."
+                message = "Access denied: Your account does not have permission to edit PhD scholars."
             )
         }
 
@@ -236,10 +236,10 @@ class SupabasePhdRepository(
         exitYear: String,
         session: UserSession
     ): PhdMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canEditPhd && !session.canDeletePhd) {
             return PhdMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only administrators can update PhD scholar status."
+                message = "Access denied: Your account does not have permission to update PhD scholar status."
             )
         }
         if (newStatus == PhdScholarStatus.ACTIVE && !scholar.status.isPresent && !session.role.canManageSystemUsers) {
@@ -285,10 +285,10 @@ class SupabasePhdRepository(
         remarks: String,
         session: UserSession
     ): PhdMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canEditPhd) {
             return PhdMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can update progress reports."
+                message = "Access denied: Your account does not have permission to update PhD progress reports."
             )
         }
 
@@ -355,10 +355,10 @@ class SupabasePhdRepository(
         semesterNumber: Int?,
         session: UserSession
     ): PhdMutationResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canUploadPhdDocs) {
             return PhdMutationResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can attach PhD Vault documents."
+                message = "Access denied: Your account does not have permission to upload PhD Vault documents."
             )
         }
         if (fileBytes.isEmpty()) {
@@ -501,10 +501,10 @@ class SupabasePhdRepository(
     }
 
     override suspend fun deleteScholar(regNo: String, session: UserSession): PhdDeleteResult {
-        if (!session.role.canEditStudents) {
+        if (!session.canDeletePhd) {
             return PhdDeleteResult.Error(
                 isNetwork = false,
-                message = "Access denied: Only Super Admin and Department Admin can delete scholars."
+                message = "Access denied: Your account does not have permission to delete PhD scholars."
             )
         }
 
@@ -586,7 +586,7 @@ class SupabasePhdRepository(
     }
 
     private suspend fun syncSupervisorAssignmentsBestEffort(scholar: PhdScholarRecord, session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canAddPhd && !session.canEditPhd) return
         runCatching {
             val allFaculty = supabase.from("faculty").select().decodeList<FacultyRowDto>()
             if (allFaculty.isEmpty()) return

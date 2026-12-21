@@ -126,8 +126,8 @@ fun DocumentRepositoryScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val canUpload = session.role.canUploadDocuments
-    val canDelete = session.role.canEditStudents
+    val canUpload = session.canUploadVaultDocs
+    val canDelete = session.canDeleteVaultDocs
     var localNotice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.actionMessage) {

@@ -234,7 +234,7 @@ class StudentManagementViewModel(
     }
 
     fun openAddStudent(category: StudentCategory, session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canAddStudents) return
         _uiState.update {
             it.copy(
                 editorMode = StudentEditorMode.Create(category),
@@ -244,7 +244,7 @@ class StudentManagementViewModel(
     }
 
     fun openEditStudent(student: StudentRecord, session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canEditStudents) return
         _uiState.update {
             it.copy(
                 selectedStudent = null,
@@ -259,7 +259,7 @@ class StudentManagementViewModel(
     }
 
     fun requestDeleteStudent(student: StudentRecord, session: UserSession) {
-        if (!session.role.canEditStudents) return
+        if (!session.canDeleteStudents) return
         _uiState.update { it.copy(pendingDeleteStudent = student, mutationError = null) }
     }
 
@@ -288,14 +288,17 @@ class StudentManagementViewModel(
         status: StudentStatus,
         session: UserSession
     ) {
-        if (!session.role.canEditStudents) {
+        val mode = _uiState.value.editorMode ?: return
+        val canSave = when (mode) {
+            is StudentEditorMode.Create -> session.canAddStudents
+            is StudentEditorMode.Edit -> session.canEditStudents
+        }
+        if (!canSave) {
             _uiState.update {
-                it.copy(mutationError = "Access denied: Only administrators can modify student records.")
+                it.copy(mutationError = "Access denied: Your account does not have permission to save student records.")
             }
             return
         }
-
-        val mode = _uiState.value.editorMode ?: return
         val cleanRegNo = regNo.trim()
         val cleanName = name.trim()
         val cleanEmail = email.trim()
@@ -399,7 +402,7 @@ class StudentManagementViewModel(
     }
 
     fun updateStudentStatus(student: StudentRecord, newStatus: StudentStatus, session: UserSession) {
-        if (!session.role.canEditStudents || student.status == newStatus) return
+        if (!session.canEditStudents || student.status == newStatus) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true, mutationError = null) }
             when (val result = repository.updateStudentStatus(student, newStatus, session)) {
@@ -440,7 +443,7 @@ class StudentManagementViewModel(
 
     fun confirmDeleteStudent(session: UserSession) {
         val target = _uiState.value.pendingDeleteStudent ?: return
-        if (!session.role.canEditStudents) return
+        if (!session.canDeleteStudents) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true, mutationError = null) }
@@ -481,8 +484,8 @@ class StudentManagementViewModel(
     }
 
     fun importFromExcel(fileName: String, bytes: ByteArray, category: StudentCategory, session: UserSession) {
-        if (!session.role.canEditStudents) {
-            _uiState.update { it.copy(actionMessage = "Access denied: Only administrators can import Excel files.") }
+        if (!session.canImportStudents) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to import student Excel files.") }
             return
         }
         viewModelScope.launch {

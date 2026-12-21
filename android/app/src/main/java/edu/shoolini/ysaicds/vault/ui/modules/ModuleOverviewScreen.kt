@@ -60,7 +60,7 @@ fun ModuleOverviewScreen(
     onRefreshClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val capabilities = RoleNavigationPolicy.capabilitiesFor(session.role, destination)
+    val capabilities = RoleNavigationPolicy.capabilitiesFor(session, destination)
     val isStudentRoute = destination == VaultDestination.UG_STUDENTS ||
         destination == VaultDestination.PG_STUDENTS ||
         destination == VaultDestination.PHD_SCHOLARS
@@ -224,7 +224,7 @@ fun ModuleOverviewScreen(
             }
         }
 
-        if (session.role.isReadOnly) {
+        if (session.isReadOnly) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -269,7 +269,7 @@ fun ModuleOverviewScreen(
                 )
                 CapabilityRow("View Records", capabilities.canView)
                 CapabilityRow("Download Documents", capabilities.canDownloadDocuments)
-                if (!session.role.isReadOnly) {
+                if (!session.isReadOnly) {
                     CapabilityRow("Upload Documents", capabilities.canUploadDocuments)
                     CapabilityRow("Create Records", capabilities.canCreate)
                     CapabilityRow("Edit Records", capabilities.canEdit)

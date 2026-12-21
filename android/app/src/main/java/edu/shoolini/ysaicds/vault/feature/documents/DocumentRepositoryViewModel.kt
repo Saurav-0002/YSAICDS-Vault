@@ -123,7 +123,7 @@ class DocumentRepositoryViewModel(
     }
 
     fun openUploadDialog(session: UserSession) {
-        if (!session.role.canUploadDocuments) return
+        if (!session.canUploadVaultDocs) return
         _uiState.update { it.copy(showUploadDialog = true, uploadError = null) }
     }
 
@@ -143,8 +143,8 @@ class DocumentRepositoryViewModel(
         fileBytes: ByteArray,
         session: UserSession
     ) {
-        if (!session.role.canUploadDocuments) {
-            _uiState.update { it.copy(uploadError = "Access denied: Read-only users cannot upload documents.") }
+        if (!session.canUploadVaultDocs) {
+            _uiState.update { it.copy(uploadError = "Access denied: Your account does not have permission to upload documents.") }
             return
         }
         viewModelScope.launch {
@@ -254,7 +254,7 @@ class DocumentRepositoryViewModel(
     }
 
     fun requestDeleteDocument(doc: VaultDocumentRecord, session: UserSession) {
-        if (!session.role.canEditStudents || !doc.canDeleteFromRepository) return
+        if (!session.canDeleteVaultDocs || !doc.canDeleteFromRepository) return
         _uiState.update { it.copy(pendingDeleteDoc = doc) }
     }
 
@@ -264,7 +264,7 @@ class DocumentRepositoryViewModel(
 
     fun confirmDeleteDocument(session: UserSession) {
         val target = _uiState.value.pendingDeleteDoc ?: return
-        if (!session.role.canEditStudents) return
+        if (!session.canDeleteVaultDocs) return
         viewModelScope.launch {
             _uiState.update { it.copy(isMutating = true) }
             when (val res = repository.deleteDocument(target, session)) {

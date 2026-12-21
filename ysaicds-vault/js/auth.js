@@ -1,6 +1,7 @@
 // YSAICDS Vault - Authentication & RBAC Engine (Supabase Auth + public.profiles)
-import { VaultDB } from './db.js?v=48';
+import { VaultDB } from './db.js?v=49';
 import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=2';
+import { resolveEffectivePermissions, evaluatePermission, summarizePermissions } from './permissions.js?v=1';
 
 const LEGACY_SESSION_KEY = 'ysaicds_session';
 const LAST_ACTIVE_STORAGE_KEY = 'ysaicds_last_active_at';
@@ -47,6 +48,8 @@ export class Auth {
   static _currentSession = null;
   static _authListenerBound = false;
   static _pendingPasswordSetup = false;
+  static _realtimeChannel = null;
+  static _visibilityListenerBound = false;
 
   static _buildSession(authUser, profile) {
     const email = profile.email || authUser.email || '';
@@ -56,6 +59,7 @@ export class Auth {
     const displayName = profile.full_name && String(profile.full_name).trim()
       ? String(profile.full_name).trim()
       : (loginUsername || email || 'User');
+    const effectivePermissions = resolveEffectivePermissions(profile);
 
     return {
       id: authUser.id,
@@ -71,8 +75,88 @@ export class Auth {
       name: displayName,
       role: profile.role,
       status: profile.status,
+      permissionPreset: profile.permission_preset || profile.role || 'custom',
+      permissions: effectivePermissions,
+      hasCustomPermissions: Boolean(profile.has_custom_permissions),
+      permissionsUpdatedAt: profile.permissions_updated_at || null,
+      permissionsUpdatedByName: profile.permissions_updated_by_name || '',
+      permissionSummary: summarizePermissions(effectivePermissions, profile.role),
       loginTime: Date.now()
     };
+  }
+
+  static _teardownProfileRealtime(supabase) {
+    if (this._realtimeChannel && supabase?.removeChannel) {
+      try {
+        supabase.removeChannel(this._realtimeChannel);
+      } catch (_) {}
+    }
+    this._realtimeChannel = null;
+  }
+
+  static _subscribeProfileRealtime(supabase, userId) {
+    if (!supabase?.channel || !userId) return;
+    this._teardownProfileRealtime(supabase);
+    try {
+      this._realtimeChannel = supabase
+        .channel(`profile-sync-${userId}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+          async () => {
+            await this.refreshActiveProfile(true);
+          }
+        )
+        .subscribe();
+    } catch (rtErr) {
+      console.warn('Profile realtime sync unavailable:', rtErr?.message || rtErr);
+    }
+
+    if (!this._visibilityListenerBound && typeof document !== 'undefined') {
+      this._visibilityListenerBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.isLoggedIn()) {
+          this.refreshActiveProfile(true).catch(() => {});
+        }
+      });
+    }
+  }
+
+  static async refreshActiveProfile(forceRender = false) {
+    if (!this._currentSession?.id) return null;
+    try {
+      const supabase = await ensureSupabaseClient();
+      const { data: profile, error } = await supabase
+        .from('profiles')
+        .select('id, email, full_name, role, status, username, employee_id, linked_faculty_id, linked_staff_id, linked_student_reg_no, department, designation, mobile, permission_preset, permissions, has_custom_permissions, permissions_updated_at, permissions_updated_by_name')
+        .eq('id', this._currentSession.id)
+        .maybeSingle();
+
+      if (error || !profile) return this._currentSession;
+      if (String(profile.status || '').trim().toLowerCase() !== 'active') {
+        await this.logout('account_deactivated');
+        return null;
+      }
+
+      const prevUpdatedAt = this._currentSession.permissionsUpdatedAt || '';
+      const prevRole = this._currentSession.role;
+      const nextSession = this._buildSession({ id: this._currentSession.id, email: profile.email }, profile);
+      const changed = prevUpdatedAt !== (nextSession.permissionsUpdatedAt || '') ||
+        prevRole !== nextSession.role ||
+        JSON.stringify(this._currentSession.permissions) !== JSON.stringify(nextSession.permissions);
+
+      this._currentSession = nextSession;
+      if (changed && forceRender && typeof window !== 'undefined' && window.app && typeof window.app.render === 'function') {
+        if (typeof window.app.showToast === 'function') {
+          window.app.showToast('Your access permissions were updated by an administrator.', 'info');
+        }
+        window.app.render();
+      }
+      return this._currentSession;
+    } catch (err) {
+      console.warn('refreshActiveProfile skipped:', err?.message || err);
+      return this._currentSession;
+    }
   }
 
   static hasPendingPasswordSetup() {
@@ -123,7 +207,7 @@ export class Auth {
   static async _fetchAndValidateProfile(supabase, authUser) {
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
-      .select('id, email, full_name, role, status, username, employee_id, linked_faculty_id, linked_staff_id, linked_student_reg_no, department, designation, mobile')
+      .select('id, email, full_name, role, status, username, employee_id, linked_faculty_id, linked_staff_id, linked_student_reg_no, department, designation, mobile, permission_preset, permissions, has_custom_permissions, permissions_updated_at, permissions_updated_by_name')
       .eq('id', authUser.id)
       .maybeSingle();
 
@@ -210,6 +294,7 @@ export class Auth {
 
       const profile = await this._fetchAndValidateProfile(supabase, user);
       this._currentSession = this._buildSession(user, profile);
+      this._subscribeProfileRealtime(supabase, user.id);
       this.resetActivityTimer();
 
       if (this._pendingPasswordSetup && typeof window !== 'undefined' && window.history?.replaceState) {
@@ -260,6 +345,7 @@ export class Auth {
     const session = this._buildSession(authUser, profile);
 
     this._currentSession = session;
+    this._subscribeProfileRealtime(supabase, authUser.id);
     this.resetActivityTimer();
 
     try {
@@ -343,6 +429,7 @@ export class Auth {
 
     try {
       const supabase = await ensureSupabaseClient();
+      this._teardownProfileRealtime(supabase);
       await supabase.auth.signOut({ scope: 'local' });
     } catch (err) {
       console.warn('Supabase signOut warning:', err);
@@ -399,67 +486,9 @@ export class Auth {
     });
   }
 
-  // Role Permissions Check Helper
+  // Granular & Role Permissions Check Helper
   static hasPermission(action) {
     const session = this.getCurrentSession();
-    if (!session) return false;
-
-    const role = session.role;
-
-    // Super Admin has permissions for EVERYTHING (except student-only portal flag shouldn't force redirect)
-    if (role === 'super_admin') {
-      return action !== 'is_student_only';
-    }
-
-    if (role === 'student') {
-      switch (action) {
-        case 'is_student_only':
-        case 'view_own_student_portal':
-        case 'view_notices':
-        case 'download_documents':
-        case 'change_own_password':
-          return true;
-        default:
-          return false;
-      }
-    }
-
-    // RBAC rules mapping for department roles
-    switch (action) {
-      case 'view_dashboard':
-      case 'view_students':
-      case 'view_faculty':
-      case 'view_staff':
-      case 'view_notices':
-      case 'view_documents':
-      case 'download_documents':
-      case 'change_own_password':
-        return true;
-
-      case 'manage_system_users':
-      case 'view_system_logs':
-      case 'manage_backups':
-        return false; // Super Admin only
-
-      case 'manage_department_users':
-        return role === 'dept_admin';
-
-      case 'edit_students':
-      case 'edit_faculty':
-      case 'edit_staff':
-        return role === 'dept_admin';
-
-      case 'issue_noc':
-        return role === 'dept_admin';
-
-      case 'upload_documents':
-        return ['dept_admin', 'faculty', 'staff'].includes(role);
-
-      case 'update_personal_profile':
-        return ['dept_admin', 'faculty'].includes(role);
-
-      default:
-        return false;
-    }
+    return evaluatePermission(session, action);
   }
 }

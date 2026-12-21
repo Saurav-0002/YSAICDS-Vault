@@ -112,6 +112,7 @@ data class DashboardStatistics(
             logs: List<ActivityLogDto> = emptyList(),
             settings: List<AppSettingDto> = emptyList(),
             role: AppRole,
+            canViewLogs: Boolean = role.canViewSystemLogs,
             timestampMs: Long = System.currentTimeMillis()
         ): DashboardStatistics {
             val ugCount = students.count {
@@ -137,7 +138,7 @@ data class DashboardStatistics(
             val noticesCount = (settingsByKey["notices"]?.value as? JsonArray)?.size ?: 0
             val tasksCount = (settingsByKey["tasks"]?.value as? JsonArray)?.size ?: 0
 
-            val logItems = if (role.canViewSystemLogs) {
+            val logItems = if (canViewLogs) {
                 logs.sortedByDescending { it.id }
                     .take(5)
                     .map {
