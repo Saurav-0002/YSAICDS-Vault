@@ -141,7 +141,12 @@ fun StudentManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canManageStudents = session.canAddStudents || session.canEditStudents || session.canDeleteStudents
+    val canAddStudents = session.canAddStudents
+    val canEditStudents = session.canEditStudents
+    val canDeleteStudents = session.canDeleteStudents
+    val canImportStudents = session.canImportStudents
+    val canExportStudents = session.canExportStudents
+    val canViewStudentProfile = session.canViewStudentProfile
     var excelNotice by remember { mutableStateOf<String?>(null) }
     val filteredStudentsForExport = remember(uiState.allStudents, uiState.filterCriteria) {
         StudentListProcessor.filterStudents(uiState.allStudents, uiState.filterCriteria)
@@ -301,7 +306,7 @@ fun StudentManagementScreen(
                             }
                         }
 
-                        if (canManageStudents) {
+                        if (canAddStudents) {
                             Button(
                                 onClick = onAddStudentClick,
                                 shape = RoundedCornerShape(10.dp)
@@ -321,7 +326,7 @@ fun StudentManagementScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (canManageStudents) {
+                        if (canImportStudents) {
                             OutlinedButton(
                                 onClick = { excelImportLauncher.launch(EXCEL_PICKER_MIME_TYPES) },
                                 enabled = !uiState.isMutating,
@@ -332,14 +337,16 @@ fun StudentManagementScreen(
                                 Text("Import Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        OutlinedButton(
-                            onClick = { excelExportLauncher.launch("${category.wireValue}_Students_Export.xlsx") },
-                            enabled = filteredStudentsForExport.isNotEmpty(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (canExportStudents) {
+                            OutlinedButton(
+                                onClick = { excelExportLauncher.launch("${category.wireValue}_Students_Export.xlsx") },
+                                enabled = filteredStudentsForExport.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -619,8 +626,10 @@ fun StudentManagementScreen(
                     uiState.pagedStudents.items.forEach { student ->
                         StudentSummaryCard(
                             student = student,
-                            canManageStudents = canManageStudents,
-                            onClick = { onStudentClick(student) },
+                            canViewProfile = canViewStudentProfile,
+                            canEditStudents = canEditStudents,
+                            canDeleteStudents = canDeleteStudents,
+                            onClick = { if (canViewStudentProfile) onStudentClick(student) },
                             onEditClick = { onEditStudentClick(student) },
                             onDeleteClick = { onRequestDelete(student) }
                         )
@@ -685,16 +694,19 @@ fun StudentManagementScreen(
     }
 
     // Complete Student Profile Detail Modal
-    uiState.selectedStudent?.let { detailStudent ->
-        StudentProfileDetailDialog(
-            student = detailStudent,
-            canManageStudents = canManageStudents,
-            isMutating = uiState.isMutating,
-            onDismiss = onCloseStudentDetail,
-            onEditClick = { onEditStudentClick(detailStudent) },
-            onStatusSelected = { newStatus -> onChangeStatus(detailStudent, newStatus) },
-            onDeleteClick = { onRequestDelete(detailStudent) }
-        )
+    if (canViewStudentProfile) {
+        uiState.selectedStudent?.let { detailStudent ->
+            StudentProfileDetailDialog(
+                student = detailStudent,
+                canEditStudents = canEditStudents,
+                canDeleteStudents = canDeleteStudents,
+                isMutating = uiState.isMutating,
+                onDismiss = onCloseStudentDetail,
+                onEditClick = { onEditStudentClick(detailStudent) },
+                onStatusSelected = { newStatus -> onChangeStatus(detailStudent, newStatus) },
+                onDeleteClick = { onRequestDelete(detailStudent) }
+            )
+        }
     }
 
     // Add / Edit Student Modal
@@ -745,7 +757,9 @@ fun StudentManagementScreen(
 @Composable
 private fun StudentSummaryCard(
     student: StudentRecord,
-    canManageStudents: Boolean,
+    canViewProfile: Boolean,
+    canEditStudents: Boolean,
+    canDeleteStudents: Boolean,
     onClick: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit
@@ -757,7 +771,7 @@ private fun StudentSummaryCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .then(if (canViewProfile) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
         Column(
             modifier = Modifier
@@ -838,29 +852,33 @@ private fun StudentSummaryCard(
                     )
                 }
 
-                if (canManageStudents) {
+                if (canEditStudents || canDeleteStudents) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = onEditClick,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Edit student",
-                                tint = VaultTealDark,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (canEditStudents) {
+                            IconButton(
+                                onClick = onEditClick,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit student",
+                                    tint = VaultTealDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                        IconButton(
-                            onClick = onDeleteClick,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Delete student",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (canDeleteStudents) {
+                            IconButton(
+                                onClick = onDeleteClick,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete student",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -979,7 +997,8 @@ private fun StatusDropdownFilterChip(
 @Composable
 private fun StudentProfileDetailDialog(
     student: StudentRecord,
-    canManageStudents: Boolean,
+    canEditStudents: Boolean,
+    canDeleteStudents: Boolean,
     isMutating: Boolean,
     onDismiss: () -> Unit,
     onEditClick: () -> Unit,
@@ -1034,7 +1053,7 @@ private fun StudentProfileDetailDialog(
                     }
                 )
 
-                if (canManageStudents) {
+                if (canEditStudents) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     Text(
                         text = "Status Management",
@@ -1059,7 +1078,7 @@ private fun StudentProfileDetailDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (canManageStudents) {
+                if (canDeleteStudents) {
                     TextButton(
                         onClick = onDeleteClick,
                         enabled = !isMutating,
@@ -1069,13 +1088,16 @@ private fun StudentProfileDetailDialog(
                     ) {
                         Text("Delete")
                     }
+                }
+                if (canEditStudents) {
                     Button(
                         onClick = onEditClick,
                         enabled = !isMutating
                     ) {
                         Text("Edit")
                     }
-                } else {
+                }
+                if (!canEditStudents && !canDeleteStudents) {
                     Button(onClick = onDismiss) {
                         Text("Close")
                     }
@@ -1083,7 +1105,7 @@ private fun StudentProfileDetailDialog(
             }
         },
         dismissButton = {
-            if (canManageStudents) {
+            if (canEditStudents || canDeleteStudents) {
                 TextButton(onClick = onDismiss) {
                     Text("Close")
                 }

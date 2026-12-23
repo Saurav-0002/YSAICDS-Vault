@@ -92,6 +92,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import edu.shoolini.ysaicds.vault.core.model.AppRole
 import edu.shoolini.ysaicds.vault.core.model.FacultyPhdCount
 import edu.shoolini.ysaicds.vault.core.model.PhdDetailTab
 import edu.shoolini.ysaicds.vault.core.model.PhdFacultySupervisorOption
@@ -177,8 +178,20 @@ fun PhdManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canManagePhd = session.canAddPhd || session.canEditPhd || session.canDeletePhd || session.canUploadPhdDocs
-    val isSuperAdmin = session.role.canManageSystemUsers
+    val canAddPhd = session.canAddPhd
+    val canEditPhd = session.canEditPhd
+    val canDeletePhd = session.canDeletePhd
+    val canImportPhd = canAddPhd || canEditPhd
+    val canExportPhd = session.canExportPhd
+    val canUploadPhdDocs = session.canUploadPhdDocs
+    val canDownloadPhdDocs = session.canDownloadPhdDocs
+    val canPrintPhdDocs = session.canPrintVaultDocs
+    val canViewPhdProfile = session.canViewPhdProfile
+    val canViewPhdSupervisors = session.canViewPhdSupervisors
+    val canViewPhdVault = session.canViewPhdVault
+    val canViewPhdMarks = session.canViewPhdMarks
+    val canViewPhdProgress = session.canViewPhdProgress
+    val isSuperAdmin = session.role == AppRole.SUPER_ADMIN
     var localDocumentNotice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.actionMessage) {
@@ -218,7 +231,7 @@ fun PhdManagementScreen(
     val excelImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null && canManagePhd) {
+        if (uri != null && canImportPhd) {
             val picked = readUriBytesAndName(context, uri)
             if (picked != null) {
                 onImportExcel(picked.first, picked.second)
@@ -262,7 +275,7 @@ fun PhdManagementScreen(
     }
 
     fun launchVaultUpload(category: PhdVaultCategory) {
-        if (!canManagePhd) return
+        if (!canUploadPhdDocs) return
         if (category == PhdVaultCategory.PHD_MARKS_SEMESTER_WISE) {
             showMarksSemesterDialog = true
         } else {
@@ -279,13 +292,21 @@ fun PhdManagementScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        val activeDetailScholar = uiState.selectedScholar
+        val activeDetailScholar = if (canViewPhdProfile) uiState.selectedScholar else null
         if (activeDetailScholar != null) {
             PhdScholarDetailView(
                 scholar = activeDetailScholar,
                 activeTab = uiState.selectedDetailTab,
                 bannerText = bannerText,
-                canManagePhd = canManagePhd,
+                canEditPhd = canEditPhd,
+                canDeletePhd = canDeletePhd,
+                canUploadPhdDocs = canUploadPhdDocs,
+                canDownloadPhdDocs = canDownloadPhdDocs,
+                canPrintPhdDocs = canPrintPhdDocs,
+                canViewPhdSupervisors = canViewPhdSupervisors,
+                canViewPhdVault = canViewPhdVault,
+                canViewPhdMarks = canViewPhdMarks,
+                canViewPhdProgress = canViewPhdProgress,
                 isSuperAdmin = isSuperAdmin,
                 isMutating = uiState.isMutating,
                 isOpeningDocument = uiState.isOpeningDocument,
@@ -386,7 +407,7 @@ fun PhdManagementScreen(
                                     }
                                 }
 
-                                if (canManagePhd) {
+                                if (canAddPhd) {
                                     Button(
                                         onClick = onAddScholarClick,
                                         shape = RoundedCornerShape(10.dp)
@@ -402,29 +423,33 @@ fun PhdManagementScreen(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (canManagePhd) {
-                                    OutlinedButton(
-                                        onClick = { excelImportLauncher.launch(EXCEL_PICKER_MIME_TYPES) },
-                                        enabled = !uiState.isMutating,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Import Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = { excelExportLauncher.launch("PhD_Scholars_Export.xlsx") },
-                                    enabled = uiState.filteredScholars.isNotEmpty(),
-                                    modifier = Modifier.weight(1f)
+                            if (canImportPhd || canExportPhd) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (canImportPhd) {
+                                        OutlinedButton(
+                                            onClick = { excelImportLauncher.launch(EXCEL_PICKER_MIME_TYPES) },
+                                            enabled = !uiState.isMutating,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Import Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (canExportPhd) {
+                                        OutlinedButton(
+                                            onClick = { excelExportLauncher.launch("PhD_Scholars_Export.xlsx") },
+                                            enabled = uiState.filteredScholars.isNotEmpty(),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -446,7 +471,7 @@ fun PhdManagementScreen(
                     }
 
                     // Faculty-Wise PhD Scholar Count Panel
-                    if (uiState.facultyCounts.isNotEmpty()) {
+                    if (canViewPhdSupervisors && uiState.facultyCounts.isNotEmpty()) {
                         FacultyWiseCountCard(
                             counts = uiState.facultyCounts,
                             selectedSupervisor = uiState.filterCriteria.supervisorFilter,
@@ -650,9 +675,12 @@ fun PhdManagementScreen(
                                 PhdScholarListCard(
                                     scholar = scholar,
                                     isPastTab = uiState.activeTab == PhdListTab.PAST,
-                                    canManagePhd = canManagePhd,
+                                    canViewProfile = canViewPhdProfile,
+                                    canViewSupervisors = canViewPhdSupervisors,
+                                    canEditPhd = canEditPhd,
+                                    canDeletePhd = canDeletePhd,
                                     isSuperAdmin = isSuperAdmin,
-                                    onOpenProfile = { onOpenScholarDetail(scholar) },
+                                    onOpenProfile = { if (canViewPhdProfile) onOpenScholarDetail(scholar) },
                                     onEditClick = { onEditScholarClick(scholar) },
                                     onArchiveClick = { onRequestArchiveScholar(scholar) },
                                     onRestoreClick = {
@@ -886,7 +914,10 @@ private fun FacultyWiseCountCard(
 private fun PhdScholarListCard(
     scholar: PhdScholarRecord,
     isPastTab: Boolean,
-    canManagePhd: Boolean,
+    canViewProfile: Boolean,
+    canViewSupervisors: Boolean,
+    canEditPhd: Boolean,
+    canDeletePhd: Boolean,
     isSuperAdmin: Boolean,
     onOpenProfile: () -> Unit,
     onEditClick: () -> Unit,
@@ -901,7 +932,7 @@ private fun PhdScholarListCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onOpenProfile)
+            .then(if (canViewProfile) Modifier.clickable(onClick = onOpenProfile) else Modifier)
     ) {
         Column(
             modifier = Modifier
@@ -932,8 +963,7 @@ private fun PhdScholarListCard(
 
             if (scholar.specialization.isNotBlank() ||
                 scholar.courseName.isNotBlank() ||
-                scholar.effectiveSupervisor.isNotBlank() ||
-                scholar.coSupervisor.isNotBlank() ||
+                (canViewSupervisors && (scholar.effectiveSupervisor.isNotBlank() || scholar.coSupervisor.isNotBlank())) ||
                 isPastTab
             ) {
                 Surface(
@@ -951,10 +981,10 @@ private fun PhdScholarListCard(
                         if (scholar.courseName.isNotBlank()) {
                             MetaLine("Course", scholar.courseName)
                         }
-                        if (scholar.effectiveSupervisor.isNotBlank()) {
+                        if (canViewSupervisors && scholar.effectiveSupervisor.isNotBlank()) {
                             MetaLine("Research Supervisor", scholar.effectiveSupervisor)
                         }
-                        if (scholar.coSupervisor.isNotBlank()) {
+                        if (canViewSupervisors && scholar.coSupervisor.isNotBlank()) {
                             MetaLine("Co-Supervisor", scholar.coSupervisor)
                         }
                         if (isPastTab && (scholar.archiveDate.isNotBlank() || scholar.archiveReason.isNotBlank())) {
@@ -975,39 +1005,47 @@ private fun PhdScholarListCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = onOpenProfile,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Profile & Vault")
+                if (canViewProfile) {
+                    Button(
+                        onClick = onOpenProfile,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Profile & Vault")
+                    }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
 
-                if (canManagePhd) {
+                if (canEditPhd || canDeletePhd || (isPastTab && isSuperAdmin)) {
                     Spacer(modifier = Modifier.width(8.dp))
                     if (!isPastTab) {
-                        IconButton(onClick = onEditClick) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Edit scholar",
-                                tint = VaultTealDark
-                            )
+                        if (canEditPhd) {
+                            IconButton(onClick = onEditClick) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit scholar",
+                                    tint = VaultTealDark
+                                )
+                            }
                         }
-                        IconButton(onClick = onArchiveClick) {
-                            Icon(
-                                imageVector = Icons.Outlined.Archive,
-                                contentDescription = "Archive / Move to Past",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (canEditPhd || canDeletePhd) {
+                            IconButton(onClick = onArchiveClick) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Archive,
+                                    contentDescription = "Archive / Move to Past",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     } else {
-                        if (isSuperAdmin) {
+                        if (isSuperAdmin && canEditPhd) {
                             IconButton(onClick = onRestoreClick) {
                                 Icon(
                                     imageVector = Icons.Outlined.Restore,
@@ -1016,12 +1054,14 @@ private fun PhdScholarListCard(
                                 )
                             }
                         }
-                        IconButton(onClick = onDeleteClick) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Permanently Delete",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (canDeletePhd) {
+                            IconButton(onClick = onDeleteClick) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Permanently Delete",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -1035,7 +1075,15 @@ private fun PhdScholarDetailView(
     scholar: PhdScholarRecord,
     activeTab: PhdDetailTab,
     bannerText: String?,
-    canManagePhd: Boolean,
+    canEditPhd: Boolean,
+    canDeletePhd: Boolean,
+    canUploadPhdDocs: Boolean,
+    canDownloadPhdDocs: Boolean,
+    canPrintPhdDocs: Boolean,
+    canViewPhdSupervisors: Boolean,
+    canViewPhdVault: Boolean,
+    canViewPhdMarks: Boolean,
+    canViewPhdProgress: Boolean,
     isSuperAdmin: Boolean,
     isMutating: Boolean,
     isOpeningDocument: Boolean,
@@ -1134,35 +1182,37 @@ private fun PhdScholarDetailView(
                     PhdStatusBadge(status = scholar.status)
                 }
 
-                if (canManagePhd) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onEditClick,
-                            enabled = !isMutating,
-                            modifier = Modifier.weight(1f)
+                if (canEditPhd || canDeletePhd) {
+                    if (canEditPhd) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Edit Profile")
-                        }
-                        if (scholar.status.isPresent) {
                             OutlinedButton(
-                                onClick = onPassOutClick,
+                                onClick = onEditClick,
                                 enabled = !isMutating,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Mark Pass-Out")
+                                Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Edit Profile")
                             }
-                        } else if (isSuperAdmin) {
-                            OutlinedButton(
-                                onClick = onRestoreClick,
-                                enabled = !isMutating,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Restore Active")
+                            if (scholar.status.isPresent) {
+                                OutlinedButton(
+                                    onClick = onPassOutClick,
+                                    enabled = !isMutating,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Mark Pass-Out")
+                                }
+                            } else if (isSuperAdmin) {
+                                OutlinedButton(
+                                    onClick = onRestoreClick,
+                                    enabled = !isMutating,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Restore Active")
+                                }
                             }
                         }
                     }
@@ -1181,16 +1231,26 @@ private fun PhdScholarDetailView(
             }
         }
 
-        // Scrollable 5-Tab Bar matching Web PhD Module
+        // Scrollable 5-Tab Bar matching Web PhD Module (permission-filtered)
+        val visibleTabs = PhdDetailTab.entries.filter { tab ->
+            when (tab) {
+                PhdDetailTab.PROFILE -> true
+                PhdDetailTab.RGC -> canViewPhdSupervisors
+                PhdDetailTab.TIMELINE -> true
+                PhdDetailTab.PROGRESS -> canViewPhdProgress || canViewPhdMarks
+                PhdDetailTab.VAULT -> canViewPhdVault
+            }
+        }
+        val effectiveTab = if (activeTab in visibleTabs) activeTab else PhdDetailTab.PROFILE
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PhdDetailTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 FilterChip(
-                    selected = activeTab == tab,
+                    selected = effectiveTab == tab,
                     onClick = { onSelectTab(tab) },
                     label = {
                         val badge = when (tab) {
@@ -1203,27 +1263,35 @@ private fun PhdScholarDetailView(
             }
         }
 
-        when (activeTab) {
+        when (effectiveTab) {
             PhdDetailTab.PROFILE -> PhdProfileInfoTab(
                 scholar = scholar,
-                canManagePhd = canManagePhd,
+                canUploadPhdDocs = canUploadPhdDocs,
+                canDownloadPhdDocs = canDownloadPhdDocs,
+                canViewSupervisors = canViewPhdSupervisors,
                 onUploadGuide = { onUploadVaultCategory(PhdVaultCategory.GUIDE_COMMITTEE_ALLOCATION) },
                 onOpenDoc = onOpenDocument
             )
             PhdDetailTab.RGC -> PhdRgcCommitteeTab(
                 scholar = scholar,
-                canManagePhd = canManagePhd,
+                canUploadPhdDocs = canUploadPhdDocs,
+                canDownloadPhdDocs = canDownloadPhdDocs,
                 onUploadOrder = { onUploadVaultCategory(PhdVaultCategory.GUIDE_COMMITTEE_ALLOCATION) },
                 onUploadRevised = { onUploadVaultCategory(PhdVaultCategory.REVISED_COMMITTEE_ORDER) },
                 onOpenDoc = onOpenDocument
             )
             PhdDetailTab.TIMELINE -> PhdTimelineMilestonesTab(
                 scholar = scholar,
+                canDownloadPhdDocs = canDownloadPhdDocs,
                 onOpenDoc = onOpenDocument
             )
             PhdDetailTab.PROGRESS -> PhdMarksAndProgressTab(
                 scholar = scholar,
-                canManagePhd = canManagePhd,
+                canViewMarks = canViewPhdMarks,
+                canViewProgress = canViewPhdProgress,
+                canEditPhd = canEditPhd,
+                canUploadPhdDocs = canUploadPhdDocs,
+                canDownloadPhdDocs = canDownloadPhdDocs,
                 isMutating = isMutating,
                 onUploadMarks = { onUploadVaultCategory(PhdVaultCategory.PHD_MARKS_SEMESTER_WISE) },
                 onUploadProgressNotice = { onUploadVaultCategory(PhdVaultCategory.PROGRESS_REPORT_SEMESTER) },
@@ -1232,7 +1300,9 @@ private fun PhdScholarDetailView(
             )
             PhdDetailTab.VAULT -> PhdDocumentVaultTab(
                 scholar = scholar,
-                canManagePhd = canManagePhd,
+                canUploadPhdDocs = canUploadPhdDocs,
+                canDownloadPhdDocs = canDownloadPhdDocs,
+                canPrintPhdDocs = canPrintPhdDocs,
                 onUploadCategory = onUploadVaultCategory,
                 onOpenDoc = onOpenDocument,
                 onPrintDoc = onPrintDocument
@@ -1244,7 +1314,9 @@ private fun PhdScholarDetailView(
 @Composable
 private fun PhdProfileInfoTab(
     scholar: PhdScholarRecord,
-    canManagePhd: Boolean,
+    canUploadPhdDocs: Boolean,
+    canDownloadPhdDocs: Boolean,
+    canViewSupervisors: Boolean,
     onUploadGuide: () -> Unit,
     onOpenDoc: (String, String) -> Unit
 ) {
@@ -1279,19 +1351,23 @@ private fun PhdProfileInfoTab(
             if (scholar.exitYear.isNotBlank()) ProfileRow("Exit / Grad Year", scholar.exitYear)
             if (scholar.department.isNotBlank()) ProfileRow("Department", scholar.department)
             if (scholar.researchTopic.isNotBlank()) ProfileRow("Research Topic", scholar.researchTopic)
-            ProfileRow("Research Supervisor", scholar.effectiveSupervisor.ifBlank { "Not Assigned" })
-            ProfileRow("Co-Supervisor", scholar.coSupervisor.ifBlank { "None" })
+            if (canViewSupervisors) {
+                ProfileRow("Research Supervisor", scholar.effectiveSupervisor.ifBlank { "Not Assigned" })
+                ProfileRow("Co-Supervisor", scholar.coSupervisor.ifBlank { "None" })
+            }
             ProfileRow("Academic Status", scholar.status.displayLabel)
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            val guideDoc = scholar.getVaultDocument(PhdVaultCategory.GUIDE_COMMITTEE_ALLOCATION)
-            VaultSlotActionRow(
-                title = "Guide & Committee Allocation Letter",
-                fileName = guideDoc?.name,
-                canUpload = canManagePhd,
-                onViewClick = guideDoc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } },
-                onUploadClick = onUploadGuide
-            )
+            if (canViewSupervisors) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                val guideDoc = scholar.getVaultDocument(PhdVaultCategory.GUIDE_COMMITTEE_ALLOCATION)
+                VaultSlotActionRow(
+                    title = "Guide & Committee Allocation Letter",
+                    fileName = guideDoc?.name,
+                    canUpload = canUploadPhdDocs,
+                    onViewClick = if (canDownloadPhdDocs) guideDoc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } } else null,
+                    onUploadClick = onUploadGuide
+                )
+            }
         }
     }
 }
@@ -1299,7 +1375,8 @@ private fun PhdProfileInfoTab(
 @Composable
 private fun PhdRgcCommitteeTab(
     scholar: PhdScholarRecord,
-    canManagePhd: Boolean,
+    canUploadPhdDocs: Boolean,
+    canDownloadPhdDocs: Boolean,
     onUploadOrder: () -> Unit,
     onUploadRevised: () -> Unit,
     onOpenDoc: (String, String) -> Unit
@@ -1346,16 +1423,16 @@ private fun PhdRgcCommitteeTab(
             VaultSlotActionRow(
                 title = "Active Committee Order Document",
                 fileName = orderDoc?.name,
-                canUpload = canManagePhd,
-                onViewClick = orderDoc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } },
+                canUpload = canUploadPhdDocs,
+                onViewClick = if (canDownloadPhdDocs) orderDoc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } } else null,
                 onUploadClick = onUploadOrder
             )
             val revDoc = scholar.getVaultDocument(PhdVaultCategory.REVISED_COMMITTEE_ORDER)
             VaultSlotActionRow(
                 title = "Revised Committee Allocation Letter",
                 fileName = revDoc?.name,
-                canUpload = canManagePhd,
-                onViewClick = revDoc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } },
+                canUpload = canUploadPhdDocs,
+                onViewClick = if (canDownloadPhdDocs) revDoc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } } else null,
                 onUploadClick = onUploadRevised
             )
 
@@ -1394,7 +1471,7 @@ private fun PhdRgcCommitteeTab(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (hist.fileRef.isNotBlank()) {
+                            if (hist.fileRef.isNotBlank() && canDownloadPhdDocs) {
                                 TextButton(onClick = {
                                     onOpenDoc(hist.fileName.ifBlank { "Previous_RGC_Order.pdf" }, hist.fileRef)
                                 }) {
@@ -1412,6 +1489,7 @@ private fun PhdRgcCommitteeTab(
 @Composable
 private fun PhdTimelineMilestonesTab(
     scholar: PhdScholarRecord,
+    canDownloadPhdDocs: Boolean,
     onOpenDoc: (String, String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1431,6 +1509,7 @@ private fun PhdTimelineMilestonesTab(
                 PhdVaultCategory.SYNOPSIS_APPROVAL
             ),
             scholar = scholar,
+            canDownloadPhdDocs = canDownloadPhdDocs,
             onOpenDoc = onOpenDoc
         )
 
@@ -1450,6 +1529,7 @@ private fun PhdTimelineMilestonesTab(
                 PhdVaultCategory.PRE_THESIS_APPROVAL
             ),
             scholar = scholar,
+            canDownloadPhdDocs = canDownloadPhdDocs,
             onOpenDoc = onOpenDoc
         )
 
@@ -1476,6 +1556,7 @@ private fun PhdTimelineMilestonesTab(
                 PhdVaultCategory.FINAL_THESIS_APPROVAL
             ),
             scholar = scholar,
+            canDownloadPhdDocs = canDownloadPhdDocs,
             onOpenDoc = onOpenDoc
         )
     }
@@ -1487,6 +1568,7 @@ private fun MilestoneStageCard(
     rows: List<Pair<String, String>>,
     slots: List<PhdVaultCategory>,
     scholar: PhdScholarRecord,
+    canDownloadPhdDocs: Boolean,
     onOpenDoc: (String, String) -> Unit
 ) {
     Card(
@@ -1522,8 +1604,16 @@ private fun MilestoneStageCard(
                         modifier = Modifier.weight(1f)
                     )
                     if (doc != null) {
-                        TextButton(onClick = { onOpenDoc(doc.name, doc.fileRefOrBase64) }) {
-                            Text("View")
+                        if (canDownloadPhdDocs) {
+                            TextButton(onClick = { onOpenDoc(doc.name, doc.fileRefOrBase64) }) {
+                                Text("View")
+                            }
+                        } else {
+                            Text(
+                                text = "Uploaded",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusSuccessLight
+                            )
                         }
                     } else {
                         Text(
@@ -1541,7 +1631,11 @@ private fun MilestoneStageCard(
 @Composable
 private fun PhdMarksAndProgressTab(
     scholar: PhdScholarRecord,
-    canManagePhd: Boolean,
+    canViewMarks: Boolean,
+    canViewProgress: Boolean,
+    canEditPhd: Boolean,
+    canUploadPhdDocs: Boolean,
+    canDownloadPhdDocs: Boolean,
     isMutating: Boolean,
     onUploadMarks: () -> Unit,
     onUploadProgressNotice: () -> Unit,
@@ -1552,47 +1646,112 @@ private fun PhdMarksAndProgressTab(
     val progressNotice = scholar.getVaultDocument(PhdVaultCategory.PROGRESS_REPORT_SEMESTER)
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // PhD Marks (Semester-wise)
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        if (canViewMarks) {
+            // PhD Marks (Semester-wise)
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PhD Marks (Semester-wise)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = VaultTealDark
+                        )
+                        if (canUploadPhdDocs) {
+                            OutlinedButton(onClick = onUploadMarks, enabled = !isMutating) {
+                                Icon(Icons.Outlined.FileUpload, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Upload Marks")
+                            }
+                        }
+                    }
+
+                    if (scholar.phdMarks.isEmpty()) {
+                        Text(
+                            text = "No semester-wise marks sheets uploaded yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        scholar.phdMarks.forEach { mark: PhdMarksRecord ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Semester ${mark.semester}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = mark.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (canDownloadPhdDocs) {
+                                    TextButton(onClick = { onOpenDoc(mark.name, mark.fileRefOrBase64) }) {
+                                        Text("View")
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (canViewProgress) {
+            // Progress Reports (Every Semester)
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "PhD Marks (Semester-wise)",
+                        text = "Progress Reports (Every Semester)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = VaultTealDark
                     )
-                    if (canManagePhd) {
-                        OutlinedButton(onClick = onUploadMarks, enabled = !isMutating) {
-                            Icon(Icons.Outlined.FileUpload, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Upload Marks")
-                        }
-                    }
-                }
 
-                if (scholar.phdMarks.isEmpty()) {
-                    Text(
-                        text = "No semester-wise marks sheets uploaded yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    VaultSlotActionRow(
+                        title = "Progress Report Notice",
+                        fileName = progressNotice?.name,
+                        canUpload = canUploadPhdDocs,
+                        onViewClick = if (canDownloadPhdDocs) progressNotice?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } } else null,
+                        onUploadClick = onUploadProgressNotice
                     )
-                } else {
-                    scholar.phdMarks.forEach { mark: PhdMarksRecord ->
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    semesterProgress.forEach { report: PhdProgressReport ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1600,112 +1759,53 @@ private fun PhdMarksAndProgressTab(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Semester ${mark.semester}",
+                                    text = "Semester ${report.semester}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = mark.name,
+                                    text = listOfNotNull(
+                                        report.status,
+                                        report.submissionDate.takeIf { it.isNotBlank() },
+                                        report.remarks.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • "),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = if (report.isSubmitted) StatusSuccessLight else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(onClick = { onOpenDoc(mark.name, mark.fileRefOrBase64) }) {
-                                Text("View")
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (report.fileRef.isNotBlank() && canDownloadPhdDocs) {
+                                    IconButton(
+                                        onClick = {
+                                            onOpenDoc("Progress_Report_Sem_${report.semester}.pdf", report.fileRef)
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.FileOpen,
+                                            contentDescription = "Open progress report",
+                                            tint = VaultTealDark
+                                        )
+                                    }
+                                }
+                                if (canEditPhd) {
+                                    TextButton(
+                                        enabled = !isMutating,
+                                        onClick = {
+                                            onToggleSemesterProgress(
+                                                report.semester,
+                                                !report.isSubmitted,
+                                                report.remarks
+                                            )
+                                        }
+                                    ) {
+                                        Text(if (report.isSubmitted) "Mark Pending" else "Mark Submitted")
+                                    }
+                                }
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                }
-            }
-        }
-
-        // Progress Reports (Every Semester)
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Progress Reports (Every Semester)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = VaultTealDark
-                )
-
-                VaultSlotActionRow(
-                    title = "Progress Report Notice",
-                    fileName = progressNotice?.name,
-                    canUpload = canManagePhd,
-                    onViewClick = progressNotice?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } },
-                    onUploadClick = onUploadProgressNotice
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                semesterProgress.forEach { report: PhdProgressReport ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Semester ${report.semester}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = listOfNotNull(
-                                    report.status,
-                                    report.submissionDate.takeIf { it.isNotBlank() },
-                                    report.remarks.takeIf { it.isNotBlank() }
-                                ).joinToString(" • "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (report.isSubmitted) StatusSuccessLight else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (report.fileRef.isNotBlank()) {
-                                IconButton(
-                                    onClick = {
-                                        onOpenDoc("Progress_Report_Sem_${report.semester}.pdf", report.fileRef)
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.FileOpen,
-                                        contentDescription = "Open progress report",
-                                        tint = VaultTealDark
-                                    )
-                                }
-                            }
-                            if (canManagePhd) {
-                                TextButton(
-                                    enabled = !isMutating,
-                                    onClick = {
-                                        onToggleSemesterProgress(
-                                            report.semester,
-                                            !report.isSubmitted,
-                                            report.remarks
-                                        )
-                                    }
-                                ) {
-                                    Text(if (report.isSubmitted) "Mark Pending" else "Mark Submitted")
-                                }
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -1715,7 +1815,9 @@ private fun PhdMarksAndProgressTab(
 @Composable
 private fun PhdDocumentVaultTab(
     scholar: PhdScholarRecord,
-    canManagePhd: Boolean,
+    canUploadPhdDocs: Boolean,
+    canDownloadPhdDocs: Boolean,
+    canPrintPhdDocs: Boolean,
     onUploadCategory: (PhdVaultCategory) -> Unit,
     onOpenDoc: (String, String) -> Unit,
     onPrintDoc: (String, String) -> Unit
@@ -1765,13 +1867,13 @@ private fun PhdDocumentVaultTab(
                                     } else {
                                         "${scholar.phdMarks.size} semester marks sheet(s)"
                                     },
-                                    canUpload = canManagePhd,
-                                    onViewClick = scholar.phdMarks.lastOrNull()?.let { latest ->
+                                    canUpload = canUploadPhdDocs,
+                                    onViewClick = if (canDownloadPhdDocs) scholar.phdMarks.lastOrNull()?.let { latest ->
                                         { onOpenDoc(latest.name, latest.fileRefOrBase64) }
-                                    },
-                                    onPrintClick = scholar.phdMarks.lastOrNull()?.let { latest ->
+                                    } else null,
+                                    onPrintClick = if (canPrintPhdDocs) scholar.phdMarks.lastOrNull()?.let { latest ->
                                         { onPrintDoc(latest.name, latest.fileRefOrBase64) }
-                                    },
+                                    } else null,
                                     onUploadClick = { onUploadCategory(cat) }
                                 )
                             }
@@ -1783,13 +1885,13 @@ private fun PhdDocumentVaultTab(
                                     } else {
                                         "${scholar.extraOtherDocs.size} archived file(s)"
                                     },
-                                    canUpload = canManagePhd,
-                                    onViewClick = scholar.extraOtherDocs.lastOrNull()?.let { latest ->
+                                    canUpload = canUploadPhdDocs,
+                                    onViewClick = if (canDownloadPhdDocs) scholar.extraOtherDocs.lastOrNull()?.let { latest ->
                                         { onOpenDoc(latest.name, latest.fileRefOrBase64) }
-                                    },
-                                    onPrintClick = scholar.extraOtherDocs.lastOrNull()?.let { latest ->
+                                    } else null,
+                                    onPrintClick = if (canPrintPhdDocs) scholar.extraOtherDocs.lastOrNull()?.let { latest ->
                                         { onPrintDoc(latest.name, latest.fileRefOrBase64) }
-                                    },
+                                    } else null,
                                     onUploadClick = { onUploadCategory(cat) }
                                 )
                             }
@@ -1798,9 +1900,9 @@ private fun PhdDocumentVaultTab(
                                 VaultSlotActionRow(
                                     title = cat.displayTitle,
                                     fileName = doc?.name,
-                                    canUpload = canManagePhd,
-                                    onViewClick = doc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } },
-                                    onPrintClick = doc?.let { { onPrintDoc(it.name, it.fileRefOrBase64) } },
+                                    canUpload = canUploadPhdDocs,
+                                    onViewClick = if (canDownloadPhdDocs) doc?.let { { onOpenDoc(it.name, it.fileRefOrBase64) } } else null,
+                                    onPrintClick = if (canPrintPhdDocs) doc?.let { { onPrintDoc(it.name, it.fileRefOrBase64) } } else null,
                                     onUploadClick = { onUploadCategory(cat) }
                                 )
                             }

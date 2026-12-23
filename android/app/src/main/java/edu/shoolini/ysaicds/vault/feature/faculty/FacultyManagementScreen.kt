@@ -177,7 +177,15 @@ fun FacultyManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canEditFaculty = session.canAddFaculty || session.canEditFaculty || session.canDeleteFaculty || session.canImportFaculty || session.canUploadFacultyDocs
+    val canViewFacultyProfile = session.canViewFacultyProfile
+    val canViewFacultyAssignedStudents = session.canViewFacultyAssignedStudents
+    val canAddFaculty = session.canAddFaculty
+    val canEditFaculty = session.canEditFaculty
+    val canDeleteFaculty = session.canDeleteFaculty
+    val canImportFaculty = session.canImportFaculty
+    val canExportFaculty = session.canExportFaculty
+    val canUploadFacultyDocs = session.canUploadFacultyDocs
+    val canDownloadFacultyDocs = session.canDownloadFacultyDocs
     var localDocError by remember { mutableStateOf<String?>(null) }
     var docUploadTitle by remember { mutableStateOf("") }
     var showDocUploadPrompt by remember { mutableStateOf<FacultyRecord?>(null) }
@@ -209,7 +217,7 @@ fun FacultyManagementScreen(
         val faculty = uiState.selectedFaculty
         val title = docUploadTitle.trim()
         docUploadTitle = ""
-        if (uri != null && faculty != null && canEditFaculty) {
+        if (uri != null && faculty != null && canUploadFacultyDocs) {
             val picked = readUriBytesAndName(context, uri)
             if (picked != null) {
                 val (fileName, bytes) = picked
@@ -229,7 +237,7 @@ fun FacultyManagementScreen(
         onRefresh = onRefreshClick,
         modifier = modifier.fillMaxSize()
     ) {
-        val selected = uiState.selectedFaculty
+        val selected = if (canViewFacultyProfile) uiState.selectedFaculty else null
         if (selected != null) {
             FacultyDetailView(
                 faculty = selected,
@@ -238,6 +246,10 @@ fun FacultyManagementScreen(
                 allStudents = uiState.students,
                 activeTab = uiState.selectedDetailTab,
                 canEditFaculty = canEditFaculty,
+                canDeleteFaculty = canDeleteFaculty,
+                canViewAssignedStudents = canViewFacultyAssignedStudents,
+                canUploadDocs = canUploadFacultyDocs,
+                canDownloadDocs = canDownloadFacultyDocs,
                 isMutating = uiState.isMutating,
                 isOpeningFile = uiState.isOpeningFile,
                 actionMessage = localDocError ?: uiState.actionMessage,
@@ -256,7 +268,13 @@ fun FacultyManagementScreen(
             FacultyDirectoryListView(
                 session = session,
                 uiState = uiState,
+                canViewFacultyProfile = canViewFacultyProfile,
+                canViewAssignedStudents = canViewFacultyAssignedStudents,
+                canAddFaculty = canAddFaculty,
                 canEditFaculty = canEditFaculty,
+                canDeleteFaculty = canDeleteFaculty,
+                canImportFaculty = canImportFaculty,
+                canExportFaculty = canExportFaculty,
                 actionMessage = localDocError ?: uiState.actionMessage,
                 onRefreshClick = onRefreshClick,
                 onSearchQueryChanged = onSearchQueryChanged,
@@ -403,7 +421,13 @@ fun FacultyManagementScreen(
 private fun FacultyDirectoryListView(
     session: UserSession,
     uiState: FacultyManagementUiState,
+    canViewFacultyProfile: Boolean,
+    canViewAssignedStudents: Boolean,
+    canAddFaculty: Boolean,
     canEditFaculty: Boolean,
+    canDeleteFaculty: Boolean,
+    canImportFaculty: Boolean,
+    canExportFaculty: Boolean,
     actionMessage: String?,
     onRefreshClick: () -> Unit,
     onSearchQueryChanged: (String) -> Unit,
@@ -424,7 +448,7 @@ private fun FacultyDirectoryListView(
     val excelImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null && canEditFaculty) {
+        if (uri != null && canImportFaculty) {
             val picked = readUriBytesAndName(context, uri)
             if (picked != null) {
                 onImportExcel(picked.first, picked.second)
@@ -484,7 +508,7 @@ private fun FacultyDirectoryListView(
                         IconButton(onClick = onRefreshClick) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "Refresh faculty directory")
                         }
-                        if (canEditFaculty) {
+                        if (canAddFaculty) {
                             Button(
                                 onClick = onAddFacultyClick,
                                 shape = RoundedCornerShape(10.dp)
@@ -497,12 +521,12 @@ private fun FacultyDirectoryListView(
                     }
                 }
 
-                if (!uiState.isFacultyScoped) {
+                if (!uiState.isFacultyScoped && (canImportFaculty || canExportFaculty)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (canEditFaculty) {
+                        if (canImportFaculty) {
                             OutlinedButton(
                                 onClick = { excelImportLauncher.launch(EXCEL_PICKER_MIME_TYPES) },
                                 enabled = !uiState.isMutating,
@@ -513,14 +537,16 @@ private fun FacultyDirectoryListView(
                                 Text("Import Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        OutlinedButton(
-                            onClick = { excelExportLauncher.launch("Faculty_Members_Export.xlsx") },
-                            enabled = uiState.filteredFaculty.isNotEmpty(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (canExportFaculty) {
+                            OutlinedButton(
+                                onClick = { excelExportLauncher.launch("Faculty_Members_Export.xlsx") },
+                                enabled = uiState.filteredFaculty.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -729,12 +755,15 @@ private fun FacultyDirectoryListView(
                         faculty = faculty,
                         photoBytes = uiState.photoBytesFor(faculty),
                         summary = summary,
+                        canViewProfile = canViewFacultyProfile,
+                        canViewAssignedStudents = canViewAssignedStudents,
                         canEditFaculty = canEditFaculty,
-                        onOpenProfile = { onOpenFacultyDetail(faculty, FacultyDetailTab.PROFILE) },
+                        canDeleteFaculty = canDeleteFaculty,
+                        onOpenProfile = { if (canViewFacultyProfile) onOpenFacultyDetail(faculty, FacultyDetailTab.PROFILE) },
                         onOpenAssignments = {
                             if (canEditFaculty) {
                                 onOpenAssignStudent(faculty)
-                            } else {
+                            } else if (canViewFacultyProfile && canViewAssignedStudents) {
                                 onOpenFacultyDetail(faculty, FacultyDetailTab.ASSIGNMENTS)
                             }
                         },
@@ -753,7 +782,10 @@ private fun FacultyMemberCard(
     faculty: FacultyRecord,
     photoBytes: ByteArray?,
     summary: FacultyStudentSummary,
+    canViewProfile: Boolean,
+    canViewAssignedStudents: Boolean,
     canEditFaculty: Boolean,
+    canDeleteFaculty: Boolean,
     onOpenProfile: () -> Unit,
     onOpenAssignments: () -> Unit,
     onEditClick: () -> Unit,
@@ -762,7 +794,7 @@ private fun FacultyMemberCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenProfile),
+            .then(if (canViewProfile) Modifier.clickable(onClick = onOpenProfile) else Modifier),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
@@ -860,34 +892,42 @@ private fun FacultyMemberCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onOpenProfile,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Profile")
+                    if (canViewProfile) {
+                        Button(
+                            onClick = onOpenProfile,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Profile")
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onOpenAssignments,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.School, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (canEditFaculty) "Map Students" else "Students (${summary.totalUniqueStudentsCount})")
+                    if (canEditFaculty || (canViewProfile && canViewAssignedStudents)) {
+                        OutlinedButton(
+                            onClick = onOpenAssignments,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (canEditFaculty) "Map Students" else "Students (${summary.totalUniqueStudentsCount})")
+                        }
                     }
                 }
-                if (canEditFaculty) {
+                if (canEditFaculty || canDeleteFaculty) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = onEditClick) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "Edit faculty")
+                        if (canEditFaculty) {
+                            IconButton(onClick = onEditClick) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit faculty")
+                            }
                         }
-                        IconButton(onClick = onDeleteClick) {
-                            Icon(
-                                Icons.Outlined.DeleteOutline,
-                                contentDescription = "Delete faculty",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (canDeleteFaculty) {
+                            IconButton(onClick = onDeleteClick) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete faculty",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -905,6 +945,10 @@ private fun FacultyDetailView(
     allStudents: List<DirectoryStudentRef>,
     activeTab: FacultyDetailTab,
     canEditFaculty: Boolean,
+    canDeleteFaculty: Boolean,
+    canViewAssignedStudents: Boolean,
+    canUploadDocs: Boolean,
+    canDownloadDocs: Boolean,
     isMutating: Boolean,
     isOpeningFile: Boolean,
     actionMessage: String?,
@@ -951,19 +995,23 @@ private fun FacultyDetailView(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Back to Faculty")
                     }
-                    if (canEditFaculty) {
+                    if (canEditFaculty || canDeleteFaculty) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = onEditClick) {
-                                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Edit")
+                            if (canEditFaculty) {
+                                OutlinedButton(onClick = onEditClick) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Edit")
+                                }
                             }
-                            IconButton(onClick = onDeleteFacultyClick) {
-                                Icon(
-                                    Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Delete faculty",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
+                            if (canDeleteFaculty) {
+                                IconButton(onClick = onDeleteFacultyClick) {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Delete faculty",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                         }
                     }
@@ -1031,7 +1079,9 @@ private fun FacultyDetailView(
                             }
                         }
                     }
-                    InfoChip("Total Students: ${summary.totalUniqueStudentsCount}", highlight = summary.totalUniqueStudentsCount > 0)
+                    if (canViewAssignedStudents || canEditFaculty) {
+                        InfoChip("Total Students: ${summary.totalUniqueStudentsCount}", highlight = summary.totalUniqueStudentsCount > 0)
+                    }
                 }
             }
         }
@@ -1052,22 +1102,30 @@ private fun FacultyDetailView(
         }
 
         // Tabs
-        TabRow(selectedTabIndex = activeTab.ordinal) {
-            FacultyDetailTab.entries.forEach { tab ->
+        val visibleTabs = FacultyDetailTab.entries.filter { tab ->
+            when (tab) {
+                FacultyDetailTab.PROFILE -> true
+                FacultyDetailTab.ASSIGNMENTS -> canViewAssignedStudents || canEditFaculty
+                FacultyDetailTab.DOCUMENTS -> canDownloadDocs || canUploadDocs
+            }
+        }
+        val effectiveTab = if (activeTab in visibleTabs) activeTab else FacultyDetailTab.PROFILE
+        TabRow(selectedTabIndex = visibleTabs.indexOf(effectiveTab).coerceAtLeast(0)) {
+            visibleTabs.forEach { tab ->
                 val countSuffix = when (tab) {
                     FacultyDetailTab.ASSIGNMENTS -> " (${summary.totalUniqueStudentsCount})"
                     FacultyDetailTab.DOCUMENTS -> " (${faculty.documents.size})"
                     FacultyDetailTab.PROFILE -> ""
                 }
                 Tab(
-                    selected = activeTab == tab,
+                    selected = effectiveTab == tab,
                     onClick = { onSelectTab(tab) },
                     text = { Text("${tab.label}$countSuffix", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }
 
-        when (activeTab) {
+        when (effectiveTab) {
             FacultyDetailTab.PROFILE -> {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -1100,13 +1158,15 @@ private fun FacultyDetailView(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                if (canViewAssignedStudents || canEditFaculty) {
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                StudentsUnderFacultyCard(
-                    faculty = faculty,
-                    summary = summary,
-                    onOpenStudentProfile = onOpenStudentProfile
-                )
+                    StudentsUnderFacultyCard(
+                        faculty = faculty,
+                        summary = summary,
+                        onOpenStudentProfile = onOpenStudentProfile
+                    )
+                }
             }
 
             FacultyDetailTab.ASSIGNMENTS -> {
@@ -1246,7 +1306,8 @@ private fun FacultyDetailView(
                 PersonDocumentPortfolioCard(
                     title = "Faculty Credentials Portfolio",
                     documents = faculty.documents,
-                    canUpload = canEditFaculty,
+                    canUpload = canUploadDocs,
+                    canDownload = canDownloadDocs,
                     isMutating = isMutating,
                     isOpeningFile = isOpeningFile,
                     onUploadClick = onUploadDocClick,
@@ -2003,6 +2064,7 @@ internal fun PersonDocumentPortfolioCard(
     title: String,
     documents: List<PersonDocumentRef>,
     canUpload: Boolean,
+    canDownload: Boolean = true,
     isMutating: Boolean,
     isOpeningFile: Boolean,
     onUploadClick: () -> Unit,
@@ -2067,13 +2129,15 @@ internal fun PersonDocumentPortfolioCard(
                                 }
                             }
                         }
-                        OutlinedButton(
-                            onClick = { onOpenDocument("${doc.name}.pdf", doc.fileRef) },
-                            enabled = !isOpeningFile && doc.fileRef.isNotBlank()
-                        ) {
-                            Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Open")
+                        if (canDownload) {
+                            OutlinedButton(
+                                onClick = { onOpenDocument("${doc.name}.pdf", doc.fileRef) },
+                                enabled = !isOpeningFile && doc.fileRef.isNotBlank()
+                            ) {
+                                Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Open")
+                            }
                         }
                     }
                 }

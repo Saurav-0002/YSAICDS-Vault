@@ -202,7 +202,7 @@ fun DepartmentNoticesDialog(
     onDeleteNotice: (DepartmentNotice) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val canManageNotices = session.role.canEditDepartmentSettings
+    val canManageNotices = session.canModifySettings
     var showForm by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<DepartmentNotice?>(null) }
     var title by remember { mutableStateOf("") }

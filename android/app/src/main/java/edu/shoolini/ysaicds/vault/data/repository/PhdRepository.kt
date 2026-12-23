@@ -1,6 +1,7 @@
 package edu.shoolini.ysaicds.vault.data.repository
 
 import edu.shoolini.ysaicds.vault.core.model.ActivityLogInsertPayload
+import edu.shoolini.ysaicds.vault.core.model.AppRole
 import edu.shoolini.ysaicds.vault.core.model.AssignmentType
 import edu.shoolini.ysaicds.vault.core.model.FacultyRowDto
 import edu.shoolini.ysaicds.vault.core.model.FacultyStaffProcessor
@@ -242,7 +243,7 @@ class SupabasePhdRepository(
                 message = "Access denied: Your account does not have permission to update PhD scholar status."
             )
         }
-        if (newStatus == PhdScholarStatus.ACTIVE && !scholar.status.isPresent && !session.role.canManageSystemUsers) {
+        if (newStatus == PhdScholarStatus.ACTIVE && !scholar.status.isPresent && session.role != AppRole.SUPER_ADMIN) {
             return PhdMutationResult.Error(
                 isNetwork = false,
                 message = "Unauthorized: Only Super Admin can restore archived/past scholars to Active."

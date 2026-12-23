@@ -529,7 +529,11 @@ class FacultyManagementViewModel(
         }
     }
 
-    fun openDocument(fileName: String, fileRefOrBase64: String) {
+    fun openDocument(fileName: String, fileRefOrBase64: String, session: UserSession? = null) {
+        if (session != null && !session.canDownloadFacultyDocs) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to download faculty documents.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isOpeningFile = true) }
             when (val res = repository.downloadStorageBytes(fileName, fileRefOrBase64)) {

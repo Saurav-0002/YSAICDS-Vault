@@ -124,7 +124,12 @@ fun StaffManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val canEditStaff = session.canAddStaff || session.canEditStaff || session.canDeleteStaff || session.canImportStaff
+    val canViewStaffProfile = session.canViewStaffProfile
+    val canAddStaff = session.canAddStaff
+    val canEditStaff = session.canEditStaff
+    val canDeleteStaff = session.canDeleteStaff
+    val canUploadStaffDocs = session.canUploadVaultDocs || session.canEditStaff
+    val canDownloadStaffDocs = session.canDownloadVaultDocs
     var localDocError by remember { mutableStateOf<String?>(null) }
     var docUploadTitle by remember { mutableStateOf("") }
     var showDocUploadPrompt by remember { mutableStateOf<StaffRecord?>(null) }
@@ -156,7 +161,7 @@ fun StaffManagementScreen(
         val staff = uiState.selectedStaff
         val title = docUploadTitle.trim()
         docUploadTitle = ""
-        if (uri != null && staff != null && canEditStaff) {
+        if (uri != null && staff != null && canUploadStaffDocs) {
             val picked = readUriBytesAndName(context, uri)
             if (picked != null) {
                 val (fileName, bytes) = picked
@@ -176,11 +181,14 @@ fun StaffManagementScreen(
         onRefresh = onRefreshClick,
         modifier = modifier.fillMaxSize()
     ) {
-        val selected = uiState.selectedStaff
+        val selected = if (canViewStaffProfile) uiState.selectedStaff else null
         if (selected != null) {
             StaffDetailView(
                 staff = selected,
                 canEditStaff = canEditStaff,
+                canDeleteStaff = canDeleteStaff,
+                canUploadDocs = canUploadStaffDocs,
+                canDownloadDocs = canDownloadStaffDocs,
                 isMutating = uiState.isMutating,
                 isOpeningFile = uiState.isOpeningFile,
                 actionMessage = localDocError ?: uiState.actionMessage,
@@ -195,7 +203,10 @@ fun StaffManagementScreen(
             StaffDirectoryListView(
                 session = session,
                 uiState = uiState,
+                canViewStaffProfile = canViewStaffProfile,
+                canAddStaff = canAddStaff,
                 canEditStaff = canEditStaff,
+                canDeleteStaff = canDeleteStaff,
                 actionMessage = localDocError ?: uiState.actionMessage,
                 onRefreshClick = onRefreshClick,
                 onSearchQueryChanged = onSearchQueryChanged,
@@ -293,7 +304,10 @@ fun StaffManagementScreen(
 private fun StaffDirectoryListView(
     session: UserSession,
     uiState: StaffManagementUiState,
+    canViewStaffProfile: Boolean,
+    canAddStaff: Boolean,
     canEditStaff: Boolean,
+    canDeleteStaff: Boolean,
     actionMessage: String?,
     onRefreshClick: () -> Unit,
     onSearchQueryChanged: (String) -> Unit,
@@ -341,7 +355,7 @@ private fun StaffDirectoryListView(
                         IconButton(onClick = onRefreshClick) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "Refresh staff directory")
                         }
-                        if (canEditStaff) {
+                        if (canAddStaff) {
                             Button(
                                 onClick = onAddStaffClick,
                                 shape = RoundedCornerShape(10.dp)
@@ -354,7 +368,7 @@ private fun StaffDirectoryListView(
                     }
                 }
 
-                if (!canEditStaff) {
+                if (!canAddStaff && !canEditStaff && !canDeleteStaff) {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(8.dp),
@@ -590,25 +604,33 @@ private fun StaffDirectoryListView(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
-                                    onClick = { onOpenStaffDetail(staff) },
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Profile & Docs")
+                                if (canViewStaffProfile) {
+                                    Button(
+                                        onClick = { onOpenStaffDetail(staff) },
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Profile & Docs")
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.width(1.dp))
                                 }
-                                if (canEditStaff) {
+                                if (canEditStaff || canDeleteStaff) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        IconButton(onClick = { onEditStaffClick(staff) }) {
-                                            Icon(Icons.Outlined.Edit, contentDescription = "Edit staff")
+                                        if (canEditStaff) {
+                                            IconButton(onClick = { onEditStaffClick(staff) }) {
+                                                Icon(Icons.Outlined.Edit, contentDescription = "Edit staff")
+                                            }
                                         }
-                                        IconButton(onClick = { onRequestDeleteStaff(staff) }) {
-                                            Icon(
-                                                Icons.Outlined.DeleteOutline,
-                                                contentDescription = "Delete staff",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
+                                        if (canDeleteStaff) {
+                                            IconButton(onClick = { onRequestDeleteStaff(staff) }) {
+                                                Icon(
+                                                    Icons.Outlined.DeleteOutline,
+                                                    contentDescription = "Delete staff",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -625,6 +647,9 @@ private fun StaffDirectoryListView(
 private fun StaffDetailView(
     staff: StaffRecord,
     canEditStaff: Boolean,
+    canDeleteStaff: Boolean,
+    canUploadDocs: Boolean,
+    canDownloadDocs: Boolean,
     isMutating: Boolean,
     isOpeningFile: Boolean,
     actionMessage: String?,
@@ -663,19 +688,23 @@ private fun StaffDetailView(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Back to Staff")
                     }
-                    if (canEditStaff) {
+                    if (canEditStaff || canDeleteStaff) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = onEditClick) {
-                                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Edit")
+                            if (canEditStaff) {
+                                OutlinedButton(onClick = onEditClick) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Edit")
+                                }
                             }
-                            IconButton(onClick = onDeleteClick) {
-                                Icon(
-                                    Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Delete staff",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
+                            if (canDeleteStaff) {
+                                IconButton(onClick = onDeleteClick) {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Delete staff",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                         }
                     }
@@ -770,7 +799,8 @@ private fun StaffDetailView(
         PersonDocumentPortfolioCard(
             title = "Staff Credentials Portfolio",
             documents = staff.documents,
-            canUpload = canEditStaff,
+            canUpload = canUploadDocs,
+            canDownload = canDownloadDocs,
             isMutating = isMutating,
             isOpeningFile = isOpeningFile,
             onUploadClick = onUploadDocClick,

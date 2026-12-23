@@ -84,7 +84,7 @@ class OperationsViewModel(
         expiryDate: String,
         session: UserSession
     ) {
-        if (!session.role.canEditDepartmentSettings) {
+        if (!session.canModifySettings) {
             _uiState.update { it.copy(actionMessage = "Access denied: Only administrators can post notices.") }
             return
         }
@@ -133,7 +133,7 @@ class OperationsViewModel(
     }
 
     fun deleteNotice(notice: DepartmentNotice, session: UserSession) {
-        if (!session.role.canEditDepartmentSettings) return
+        if (!session.canModifySettings) return
         val nextList = _uiState.value.notices.filterNot { it.id == notice.id }
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingNotice = true) }

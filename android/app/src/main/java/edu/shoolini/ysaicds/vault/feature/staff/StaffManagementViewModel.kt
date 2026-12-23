@@ -278,7 +278,11 @@ class StaffManagementViewModel(
         }
     }
 
-    fun openDocument(fileName: String, fileRefOrBase64: String) {
+    fun openDocument(fileName: String, fileRefOrBase64: String, session: UserSession? = null) {
+        if (session != null && !session.canDownloadVaultDocs) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to download staff documents.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isOpeningFile = true) }
             when (val res = repository.downloadStorageBytes(fileName, fileRefOrBase64)) {

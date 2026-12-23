@@ -164,7 +164,7 @@ class SupabaseOperationsRepository(
     }
 
     override suspend fun saveNotices(notices: List<DepartmentNotice>, session: UserSession): NoticesMutationResult {
-        if (!session.role.canEditDepartmentSettings) {
+        if (!session.canModifySettings) {
             return NoticesMutationResult.Error(
                 isNetwork = false,
                 message = "Access denied: Only Super Admin and Department Admin can manage notices."

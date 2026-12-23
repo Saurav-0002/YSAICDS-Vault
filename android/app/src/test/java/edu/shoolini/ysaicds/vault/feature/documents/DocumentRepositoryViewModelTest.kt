@@ -2,6 +2,7 @@ package edu.shoolini.ysaicds.vault.feature.documents
 
 import edu.shoolini.ysaicds.vault.core.model.AppRole
 import edu.shoolini.ysaicds.vault.core.model.DocumentScopeFilter
+import edu.shoolini.ysaicds.vault.core.model.PermissionCatalog
 import edu.shoolini.ysaicds.vault.core.model.UserSession
 import edu.shoolini.ysaicds.vault.core.model.VaultDocumentRecord
 import edu.shoolini.ysaicds.vault.core.util.VaultFileValidator
@@ -108,6 +109,68 @@ class DocumentRepositoryViewModelTest {
         vm.onCategorySelected("Office Orders")
         assertEquals(1, vm.uiState.value.filteredDocuments.size)
         assertEquals("DOC_1", vm.uiState.value.filteredDocuments.first().docId)
+    }
+
+    @Test
+    fun `granular vault download and print permissions gate openDocument and signedUrl`() = runTest {
+        val repo = FakeDocumentRepo()
+        val vm = DocumentRepositoryViewModel(repo)
+        val doc = VaultDocumentRecord(
+            docId = "DOC_1",
+            name = "Exam Duty Order",
+            fileName = "duty.pdf",
+            category = "Office Orders",
+            scope = DocumentScopeFilter.DEPARTMENT,
+            ownerDisplayName = "YSAICDS Department",
+            storagePath = "repository/Office_Orders/duty.pdf",
+            fileRef = "sb://ysaicds-vault-documents/repository/Office_Orders/duty.pdf",
+            uploadDate = "2026-12-01"
+        )
+
+        val noDownload = UserSession(
+            userId = "st-nodl",
+            email = "nodl@shoolini.edu",
+            fullName = "No Download Staff",
+            role = AppRole.STAFF,
+            status = "active",
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.STAFF,
+                mapOf("vault.download" to false, "vault.print" to true)
+            )
+        )
+        vm.openDocument(doc, forPrint = false, session = noDownload)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.openedFile)
+        assertTrue(vm.uiState.value.actionMessage?.contains("Access denied") == true)
+
+        vm.generateSignedUrl(doc, session = noDownload)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.activeSignedUrl)
+
+        val noPrint = noDownload.copy(
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.STAFF,
+                mapOf("vault.download" to true, "vault.print" to false)
+            )
+        )
+        vm.openDocument(doc, forPrint = true, session = noPrint)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.printPayload)
+        assertTrue(vm.uiState.value.actionMessage?.contains("Access denied") == true)
+
+        val allowed = noDownload.copy(
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.STAFF,
+                mapOf("vault.download" to true, "vault.print" to true)
+            )
+        )
+        vm.openDocument(doc, forPrint = false, session = allowed)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.openedFile)
+
+        vm.openDocument(doc, forPrint = true, session = allowed)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.printPayload)
     }
 
     private class FakeDocumentRepo : DocumentVaultRepository {

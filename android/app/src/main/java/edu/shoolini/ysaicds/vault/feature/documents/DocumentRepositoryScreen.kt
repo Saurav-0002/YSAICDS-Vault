@@ -127,6 +127,8 @@ fun DocumentRepositoryScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val canUpload = session.canUploadVaultDocs
+    val canDownload = session.canDownloadVaultDocs
+    val canPrint = session.canPrintVaultDocs
     val canDelete = session.canDeleteVaultDocs
     var localNotice by remember { mutableStateOf<String?>(null) }
 
@@ -402,6 +404,8 @@ fun DocumentRepositoryScreen(
                     uiState.filteredDocuments.forEach { doc ->
                         VaultDocumentCard(
                             doc = doc,
+                            canDownload = canDownload,
+                            canPrint = canPrint,
                             canDelete = canDelete && doc.canDeleteFromRepository,
                             isBusy = uiState.isFileBusy,
                             onPreviewClick = { onOpenDocument(doc) },
@@ -491,6 +495,8 @@ fun DocumentRepositoryScreen(
 @Composable
 private fun VaultDocumentCard(
     doc: VaultDocumentRecord,
+    canDownload: Boolean,
+    canPrint: Boolean,
     canDelete: Boolean,
     isBusy: Boolean,
     onPreviewClick: () -> Unit,
@@ -583,25 +589,29 @@ private fun VaultDocumentCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = onPreviewClick,
-                    enabled = !isBusy && doc.fileRef.isNotBlank(),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open / Save")
+                if (canDownload) {
+                    Button(
+                        onClick = onPreviewClick,
+                        enabled = !isBusy && doc.fileRef.isNotBlank(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open / Save")
+                    }
                 }
-                OutlinedButton(
-                    onClick = onPrintClick,
-                    enabled = !isBusy && doc.fileRef.isNotBlank(),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Print")
+                if (canPrint) {
+                    OutlinedButton(
+                        onClick = onPrintClick,
+                        enabled = !isBusy && doc.fileRef.isNotBlank(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Print")
+                    }
                 }
-                if (doc.storagePath.isNotBlank() || doc.fileRef.startsWith("sb://")) {
+                if (canDownload && (doc.storagePath.isNotBlank() || doc.fileRef.startsWith("sb://"))) {
                     IconButton(onClick = onSignedUrlClick, enabled = !isBusy) {
                         Icon(Icons.Outlined.Link, contentDescription = "Create signed URL")
                     }

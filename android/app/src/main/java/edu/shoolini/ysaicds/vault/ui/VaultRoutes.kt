@@ -141,8 +141,8 @@ internal fun PhdRoute(
             onUserInteraction()
             viewModel.uploadVaultDocument(scholar, cat, fileName, bytes, semNum, session)
         },
-        onOpenDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref, forPrint = false) },
-        onPrintDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref, forPrint = true) },
+        onOpenDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref, forPrint = false, session = session) },
+        onPrintDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref, forPrint = true, session = session) },
         onConsumeOpenedDocument = viewModel::consumeOpenedDocument,
         onConsumePrintDocument = viewModel::consumePrintDocument,
         onImportExcel = { fName, bytes -> onUserInteraction(); viewModel.importFromExcel(fName, bytes, session) },
@@ -214,7 +214,7 @@ internal fun FacultyRoute(
             onUserInteraction()
             viewModel.uploadFacultyDocument(f, title, fName, bytes, session)
         },
-        onOpenDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref) },
+        onOpenDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref, session = session) },
         onConsumeOpenedFile = viewModel::consumeOpenedFile,
         onRequestDeleteFaculty = { f -> onUserInteraction(); viewModel.requestDeleteFaculty(f, session) },
         onConfirmDeleteFaculty = { onUserInteraction(); viewModel.confirmDeleteFaculty(session) },
@@ -264,7 +264,7 @@ internal fun StaffRoute(
             onUserInteraction()
             viewModel.uploadStaffDocument(s, title, fName, bytes, session)
         },
-        onOpenDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref) },
+        onOpenDocument = { fName, ref -> onUserInteraction(); viewModel.openDocument(fName, ref, session = session) },
         onConsumeOpenedFile = viewModel::consumeOpenedFile,
         onRequestDeleteStaff = { s -> onUserInteraction(); viewModel.requestDeleteStaff(s, session) },
         onConfirmDeleteStaff = { onUserInteraction(); viewModel.confirmDeleteStaff(session) },
@@ -294,9 +294,9 @@ internal fun DocumentRepositoryRoute(
             onUserInteraction()
             viewModel.uploadDocument(title, cat, desc, scope, entityId, fName, mime, bytes, session)
         },
-        onOpenDocument = { doc -> onUserInteraction(); viewModel.openDocument(doc, forPrint = false) },
-        onPrintDocument = { doc -> onUserInteraction(); viewModel.openDocument(doc, forPrint = true) },
-        onGenerateSignedUrl = { doc -> onUserInteraction(); viewModel.generateSignedUrl(doc) },
+        onOpenDocument = { doc -> onUserInteraction(); viewModel.openDocument(doc, forPrint = false, session = session) },
+        onPrintDocument = { doc -> onUserInteraction(); viewModel.openDocument(doc, forPrint = true, session = session) },
+        onGenerateSignedUrl = { doc -> onUserInteraction(); viewModel.generateSignedUrl(doc, session = session) },
         onDismissSignedUrl = viewModel::dismissSignedUrl,
         onConsumeOpenedFile = viewModel::consumeOpenedFile,
         onConsumePrintPayload = viewModel::consumePrintPayload,

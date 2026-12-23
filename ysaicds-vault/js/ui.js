@@ -18,8 +18,8 @@ function loadScript(url) {
     document.head.appendChild(script);
   });
 }
-import { Auth } from './auth.js?v=47';
-import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=4';
+import { Auth } from './auth.js?v=48';
+import { renderUserManagementView, bindUserManagementEvents, renderStudentPortalView, escHtml } from './user-management.js?v=5';
 import { buildAllFacultySummaries, computeFacultyStudentSummary, doesFacultyMatchSession } from './faculty-mapping.js?v=1';
 import { ExcelEngine, SCHEMAS } from './excel.js?v=23';
 import { SmartDocumentClassifier, DOCUMENT_SLOT_DEFINITIONS, FIELD_DESTINATION_MAP, VAULT_SLOT_FOLDER_MAP } from './phd-classifier.js?v=43';
@@ -133,9 +133,11 @@ window.viewDocument = async function(fileData, fileName = 'Document') {
             <button class="btn btn-secondary btn-sm" onclick="document.getElementById('view-img-container').requestFullscreen ? document.getElementById('view-img-container').requestFullscreen() : null;" title="Fullscreen">
               <i class="fas fa-expand"></i> Fullscreen
             </button>
-            <button class="btn btn-primary btn-sm" onclick="window.printDocByKey('${docCacheKey}')" title="Print">
-              <i class="fas fa-print"></i> Print
-            </button>
+            ${Auth.hasPermission('vault.print') ? `
+              <button class="btn btn-primary btn-sm" onclick="window.printDocByKey('${docCacheKey}')" title="Print">
+                <i class="fas fa-print"></i> Print
+              </button>
+            ` : ''}
           </div>
           
           <div id="view-img-container" class="flex align-center justify-center overflow-auto" style="max-height: 480px; width: 100%; min-height: 250px; background-color: #f1f5f9; border-radius: var(--radius-sm); border: 1px solid var(--border);">
@@ -150,12 +152,16 @@ window.viewDocument = async function(fileData, fileName = 'Document') {
           <h3>Document Viewer</h3>
           <p class="text-muted" style="max-width: 360px; margin: 0 auto;">In-app previews are supported for PDFs and Images. For other document formats, please download or print the file directly.</p>
           <div class="flex gap-2 justify-center" style="margin-top: 1rem;">
-            <button class="btn btn-secondary" onclick="window.printDocByKey('${docCacheKey}')">
-              <i class="fas fa-print"></i> Print Document
-            </button>
-            <button class="btn btn-primary" onclick="window.downloadDocByKey('${docCacheKey}')">
-              <i class="fas fa-download"></i> Download Original
-            </button>
+            ${Auth.hasPermission('vault.print') ? `
+              <button class="btn btn-secondary" onclick="window.printDocByKey('${docCacheKey}')">
+                <i class="fas fa-print"></i> Print Document
+              </button>
+            ` : ''}
+            ${(Auth.hasPermission('vault.download') || Auth.hasPermission('phd.docs.download') || Auth.hasPermission('students.docs.download') || Auth.hasPermission('faculty.docs.download') || Auth.hasPermission('templates.download')) ? `
+              <button class="btn btn-primary" onclick="window.downloadDocByKey('${docCacheKey}')">
+                <i class="fas fa-download"></i> Download Original
+              </button>
+            ` : ''}
           </div>
         </div>
       `;
@@ -185,6 +191,10 @@ window.viewDocument = async function(fileData, fileName = 'Document') {
 
 // 2. Print Document: Open system print dialog
 window.printDocument = async function(fileData, fileName = 'Document') {
+  if (!Auth.hasPermission('vault.print')) {
+    alert('Access Denied: You do not have permission to print documents.');
+    return;
+  }
   if (!fileData) {
     alert('Document data is empty or invalid.');
     return;
@@ -271,6 +281,16 @@ window.printDocument = async function(fileData, fileName = 'Document') {
 
 // 3. Download Document: Download the original file
 window.downloadDocument = async function(fileData, fileName = 'Document') {
+  if (!(
+    Auth.hasPermission('vault.download') ||
+    Auth.hasPermission('phd.docs.download') ||
+    Auth.hasPermission('students.docs.download') ||
+    Auth.hasPermission('faculty.docs.download') ||
+    Auth.hasPermission('templates.download')
+  )) {
+    alert('Access Denied: You do not have permission to download documents.');
+    return;
+  }
   if (!fileData) {
     alert('Document data is empty.');
     return;
@@ -297,6 +317,10 @@ window.downloadDocument = async function(fileData, fileName = 'Document') {
 
 // 4. Delete Scholar Document helper
 window.deleteScholarDocument = async function(docKey) {
+  if (!Auth.hasPermission('phd.docs.delete')) {
+    if (window.appController) window.appController.showToast('Access Denied: You do not have permission to delete PhD documents.', 'danger');
+    return;
+  }
   if (!confirm('Are you sure you want to delete this document from the candidate dossier?')) return;
   try {
     const regNo = window.appController ? window.appController.selectedPhdRegNo : null;
@@ -374,6 +398,10 @@ window.deleteScholarDocument = async function(docKey) {
 };
 
 window.deleteCustomVaultDoc = async function(idx, sourceType = 'vaultFiles', docId = '') {
+  if (!Auth.hasPermission('phd.docs.delete')) {
+    if (window.appController) window.appController.showToast('Access Denied: You do not have permission to delete PhD documents.', 'danger');
+    return;
+  }
   if (!confirm('Are you sure you want to delete this archived document?')) return;
   try {
     const regNo = window.appController ? window.appController.selectedPhdRegNo : null;
@@ -417,6 +445,10 @@ window.deleteCustomVaultDoc = async function(idx, sourceType = 'vaultFiles', doc
 
 // 4b. Direct Slot Upload Modal for PhD Life-Cycle Categories
 window.openDirectSlotUploadModal = async function(regNo, slotKey) {
+  if (!Auth.hasPermission('phd.docs.upload')) {
+    if (window.appController) window.appController.showToast('Access Denied: You do not have permission to upload PhD documents.', 'danger');
+    return;
+  }
   try {
     const p = await VaultDB.get('students', regNo);
     if (!p) {
@@ -622,6 +654,10 @@ window.quickToggleSemesterStatus = async function(semester, newStatus) {
 };
 
 window.deleteSemesterProgressDoc = async function(semester) {
+  if (!Auth.hasPermission('phd.docs.delete')) {
+    if (window.appController) window.appController.showToast('Access Denied: You do not have permission to delete PhD documents.', 'danger');
+    return;
+  }
   if (!confirm(`Are you sure you want to delete the uploaded report file for Semester ${semester}?`)) return;
   try {
     const regNo = window.appController ? window.appController.selectedPhdRegNo : null;
@@ -655,6 +691,10 @@ window.deleteSemesterProgressDoc = async function(semester) {
 };
 
 window.deleteArchivedCommitteeDoc = async function(histIdx) {
+  if (!Auth.hasPermission('phd.docs.delete')) {
+    if (window.appController) window.appController.showToast('Access Denied: You do not have permission to delete PhD documents.', 'danger');
+    return;
+  }
   if (!confirm('Are you sure you want to delete this previous committee order document?')) return;
   try {
     const regNo = window.appController ? window.appController.selectedPhdRegNo : null;
@@ -2590,23 +2630,25 @@ export class UI {
                 </div>
               </div>
 
-              <!-- Recent Activity Logs Widget -->
-              <div class="panel" style="margin-bottom: 0;">
-                <h3 class="panel-title" style="margin-bottom: 1rem;"><i class="fas fa-clipboard-list" style="color: var(--info);"></i> Recent Activity Log</h3>
-                <div class="flex-column">
-                  ${recentLogs.map(l => `
-                    <div class="log-item">
-                      <div>
-                        <strong>${l.userName}</strong>
-                        <span class="text-muted" style="margin: 0 0.25rem;">triggered</span>
-                        <span class="badge badge-info" style="font-size: 0.7rem; padding: 0.15rem 0.4rem;">${l.action}</span>
-                        <div style="font-size: 0.8rem; margin-top: 0.15rem; color: var(--text-muted);">${l.details}</div>
+              ${Auth.hasPermission('admin.logs.view') ? `
+                <!-- Recent Activity Logs Widget -->
+                <div class="panel" style="margin-bottom: 0;">
+                  <h3 class="panel-title" style="margin-bottom: 1rem;"><i class="fas fa-clipboard-list" style="color: var(--info);"></i> Recent Activity Log</h3>
+                  <div class="flex-column">
+                    ${recentLogs.map(l => `
+                      <div class="log-item">
+                        <div>
+                          <strong>${l.userName}</strong>
+                          <span class="text-muted" style="margin: 0 0.25rem;">triggered</span>
+                          <span class="badge badge-info" style="font-size: 0.7rem; padding: 0.15rem 0.4rem;">${l.action}</span>
+                          <div style="font-size: 0.8rem; margin-top: 0.15rem; color: var(--text-muted);">${l.details}</div>
+                        </div>
+                        <span class="log-time">${new Date(l.timestamp).toLocaleTimeString()}</span>
                       </div>
-                      <span class="log-time">${new Date(l.timestamp).toLocaleTimeString()}</span>
-                    </div>
-                  `).join('')}
+                    `).join('')}
+                  </div>
                 </div>
-              </div>
+              ` : ''}
             </div>
           </div>
         `;
@@ -2816,7 +2858,10 @@ export class UI {
         }
 
         // Active tab check
-        const activeTab = appController.activePhdTab || 'profile';
+        let activeTab = appController.activePhdTab || 'profile';
+        if (activeTab === 'rac' && !Auth.hasPermission('phd.supervisor.view')) activeTab = 'profile';
+        if (activeTab === 'progress' && !Auth.hasPermission('phd.progress.view')) activeTab = 'profile';
+        if (activeTab === 'vault' && !Auth.hasPermission('phd.vault.view')) activeTab = 'profile';
 
         return `
           <div class="flex align-center justify-between" style="margin-bottom: 1.5rem;">
@@ -2824,12 +2869,14 @@ export class UI {
               <i class="fas fa-arrow-left"></i> Back to Scholar List
             </button>
             <div class="flex gap-2 align-center">
-              <button id="profile-smart-upload-btn" class="btn btn-secondary btn-sm" style="background: linear-gradient(135deg, rgba(46, 211, 183, 0.15), rgba(26, 186, 255, 0.15)); border: 1.5px solid var(--primary); color: var(--primary); font-weight: 600;">
-                <i class="fas fa-wand-magic-sparkles"></i> Auto-Ingest Document
-              </button>
-              <button id="profile-bulk-upload-btn" class="btn btn-secondary btn-sm" style="background: linear-gradient(135deg, rgba(147, 51, 234, 0.15), rgba(79, 70, 229, 0.15)); border: 1.5px solid #9333ea; color: #9333ea; font-weight: 600;">
-                <i class="fas fa-layer-group"></i> Bulk Upload
-              </button>
+              ${Auth.hasPermission('phd.docs.upload') ? `
+                <button id="profile-smart-upload-btn" class="btn btn-secondary btn-sm" style="background: linear-gradient(135deg, rgba(46, 211, 183, 0.15), rgba(26, 186, 255, 0.15)); border: 1.5px solid var(--primary); color: var(--primary); font-weight: 600;">
+                  <i class="fas fa-wand-magic-sparkles"></i> Auto-Ingest Document
+                </button>
+                <button id="profile-bulk-upload-btn" class="btn btn-secondary btn-sm" style="background: linear-gradient(135deg, rgba(147, 51, 234, 0.15), rgba(79, 70, 229, 0.15)); border: 1.5px solid #9333ea; color: #9333ea; font-weight: 600;">
+                  <i class="fas fa-layer-group"></i> Bulk Upload
+                </button>
+              ` : ''}
               <span class="badge badge-info" style="font-size: 0.85rem; padding: 0.5rem 1rem;">PhD Candidate File</span>
             </div>
           </div>
@@ -2853,7 +2900,7 @@ export class UI {
                     ${(p.courseName || p.programme) ? `<div><span class="text-muted">Course:</span> <strong style="color: var(--text);">${p.courseName || p.programme}</strong></div>` : ''}
                     ${p.specialization ? `<div><span class="text-muted">Specialization:</span> <strong style="color: var(--text);">${p.specialization}</strong></div>` : ''}
                     ${(p.admissionYear || p.batch || p.admissionDate) ? `<div><span class="text-muted">Admission Year:</span> <strong style="color: var(--text);">${p.admissionYear || p.batch || p.admissionDate.substring(0, 4)}</strong></div>` : ''}
-                    ${(p.supervisor || p.racSupervisor) ? `<div><span class="text-muted">Supervisor:</span> <strong style="color: var(--primary);">${p.supervisor || p.racSupervisor}</strong></div>` : ''}
+                    ${Auth.hasPermission('phd.supervisor.view') && (p.supervisor || p.racSupervisor) ? `<div><span class="text-muted">Supervisor:</span> <strong style="color: var(--primary);">${p.supervisor || p.racSupervisor}</strong></div>` : ''}
                   </div>
                 </div>
               </div>
@@ -2879,9 +2926,11 @@ export class UI {
               <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'profile' ? 'btn-primary' : ''}" data-tab="profile">
                 <i class="fas fa-user-circle"></i> Info & Supervisor
               </button>
-              <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'rac' ? 'btn-primary' : ''}" data-tab="rac">
-                <i class="fas fa-users-class"></i> RGC Committee
-              </button>
+              ${Auth.hasPermission('phd.supervisor.view') ? `
+                <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'rac' ? 'btn-primary' : ''}" data-tab="rac">
+                  <i class="fas fa-users-class"></i> RGC Committee
+                </button>
+              ` : ''}
               <button class="btn btn-secondary btn-sm phd-tab-nav ${activeTab === 'dates' ? 'btn-primary' : ''}" data-tab="dates">
                 <i class="fas fa-calendar-alt"></i> Timeline & Exams
               </button>
@@ -3320,7 +3369,9 @@ export class UI {
                         </div>
                       </div>
 
-                      <button id="trigger-gen-and-export" class="btn btn-primary" style="margin-top: 0.5rem; width: 100%;"><i class="fas fa-download"></i> Generate & Download</button>
+                      ${Auth.hasPermission('templates.download') ? `
+                        <button id="trigger-gen-and-export" class="btn btn-primary" style="margin-top: 0.5rem; width: 100%;"><i class="fas fa-download"></i> Generate & Download</button>
+                      ` : `<p class="text-muted" style="font-size: 0.8rem; margin-top: 0.5rem;"><i class="fas fa-lock"></i> Template download/export permission is disabled for your account.</p>`}
                     </div>
 
                     <!-- Right: Live Preview -->
@@ -3353,9 +3404,11 @@ export class UI {
                         <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Batch Reference Prefix</label>
                         <input type="text" id="batch-ref-prefix" class="form-control" placeholder="e.g. YSAICDS/CERT/" style="font-size: 0.85rem; padding: 0.4rem 0.5rem;">
                       </div>
-                      <div class="form-group">
-                        <button id="trigger-batch-compile" class="btn btn-primary" style="width: 100%; padding: 0.45rem;"><i class="fas fa-file-archive"></i> Generate & Download ZIP</button>
-                      </div>
+                      ${Auth.hasPermission('templates.download') ? `
+                        <div class="form-group">
+                          <button id="trigger-batch-compile" class="btn btn-primary" style="width: 100%; padding: 0.45rem;"><i class="fas fa-file-archive"></i> Generate & Download ZIP</button>
+                        </div>
+                      ` : ''}
                     </div>
 
                     <!-- Search Filter Row -->
@@ -3427,17 +3480,17 @@ export class UI {
                               <div class="flex-column align-end gap-1">
                                 ${t.isDefault ? `
                                   <span class="badge badge-success" style="font-size: 0.7rem;">Default Template</span>
-                                ` : `
+                                ` : (Auth.hasPermission('templates.edit') ? `
                                   <button class="btn btn-secondary btn-sm set-template-default-btn" data-tid="${t.templateId}" style="font-size: 0.7rem; padding: 0.2rem 0.4rem;">Make Default</button>
-                                `}
+                                ` : '')}
                               </div>
                             </div>
 
                             <!-- Actions Row -->
                             <div class="flex gap-2" style="margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.5rem; font-size: 0.8rem;">
-                              <button class="btn btn-secondary btn-sm download-templ-file-btn" data-tid="${t.templateId}" style="padding: 0.2rem 0.4rem; font-size: 0.75rem;"><i class="fas fa-download"></i> Download</button>
+                              ${Auth.hasPermission('templates.download') ? `<button class="btn btn-secondary btn-sm download-templ-file-btn" data-tid="${t.templateId}" style="padding: 0.2rem 0.4rem; font-size: 0.75rem;"><i class="fas fa-download"></i> Download</button>` : ''}
                               <button class="btn btn-secondary btn-sm view-templ-versions-btn" data-tid="${t.templateId}" style="padding: 0.2rem 0.4rem; font-size: 0.75rem;"><i class="fas fa-history"></i> Versions</button>
-                              <button class="btn btn-danger btn-sm delete-templ-btn" data-tid="${t.templateId}" style="padding: 0.2rem 0.4rem; font-size: 0.75rem; margin-left: auto;"><i class="fas fa-trash-alt"></i></button>
+                              ${Auth.hasPermission('templates.delete') ? `<button class="btn btn-danger btn-sm delete-templ-btn" data-tid="${t.templateId}" style="padding: 0.2rem 0.4rem; font-size: 0.75rem; margin-left: auto;"><i class="fas fa-trash-alt"></i></button>` : ''}
                             </div>
                           </div>
                         `;
@@ -3446,33 +3499,40 @@ export class UI {
                   </div>
 
                   <!-- Right: Upload Form -->
-                  <div class="flex-column gap-3" style="background-color: var(--background); padding: 1.5rem; border-radius: var(--radius-md); border: 1px solid var(--border); height: fit-content;">
-                    <h4 class="font-bold" style="font-size: 0.95rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; color: var(--primary);">Upload New Template Design</h4>
-                    
-                    <form id="detail-upload-template-form" class="flex-column gap-3">
-                      <div class="form-group">
-                        <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Template Friendly Name</label>
-                        <input type="text" id="detail-templ-name" class="form-control" placeholder="e.g. Bonafide CSE Master 2026" required style="font-size: 0.85rem; padding: 0.4rem 0.5rem;">
-                      </div>
+                  ${Auth.hasPermission('templates.upload') ? `
+                    <div class="flex-column gap-3" style="background-color: var(--background); padding: 1.5rem; border-radius: var(--radius-md); border: 1px solid var(--border); height: fit-content;">
+                      <h4 class="font-bold" style="font-size: 0.95rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; color: var(--primary);">Upload New Template Design</h4>
                       
-                      <div class="form-group">
-                        <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Select Template Design (DOCX, PDF, JPG/PNG)</label>
-                        <input type="file" id="detail-templ-file" class="form-control" accept=".docx,.pdf,.jpg,.jpeg,.png" required style="font-size: 0.85rem;">
-                      </div>
+                      <form id="detail-upload-template-form" class="flex-column gap-3">
+                        <div class="form-group">
+                          <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Template Friendly Name</label>
+                          <input type="text" id="detail-templ-name" class="form-control" placeholder="e.g. Bonafide CSE Master 2026" required style="font-size: 0.85rem; padding: 0.4rem 0.5rem;">
+                        </div>
+                        
+                        <div class="form-group">
+                          <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Select Template Design (DOCX, PDF, JPG/PNG)</label>
+                          <input type="file" id="detail-templ-file" class="form-control" accept=".docx,.pdf,.jpg,.jpeg,.png" required style="font-size: 0.85rem;">
+                        </div>
 
-                      <div class="form-group">
-                        <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Initial Version Code</label>
-                        <input type="text" id="detail-templ-version" class="form-control" placeholder="e.g. 1.0" value="1.0" required style="font-size: 0.85rem; padding: 0.4rem 0.5rem;">
-                      </div>
+                        <div class="form-group">
+                          <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Initial Version Code</label>
+                          <input type="text" id="detail-templ-version" class="form-control" placeholder="e.g. 1.0" value="1.0" required style="font-size: 0.85rem; padding: 0.4rem 0.5rem;">
+                        </div>
 
-                      <div class="form-group">
-                        <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Description / Changelog</label>
-                        <textarea id="detail-templ-desc" class="form-control" rows="2" placeholder="Describe this template format..." style="font-size: 0.85rem; padding: 0.4rem 0.5rem; resize: none;"></textarea>
-                      </div>
+                        <div class="form-group">
+                          <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Description / Changelog</label>
+                          <textarea id="detail-templ-desc" class="form-control" rows="2" placeholder="Describe this template format..." style="font-size: 0.85rem; padding: 0.4rem 0.5rem; resize: none;"></textarea>
+                        </div>
 
-                      <button type="submit" class="btn btn-primary" style="width: 100%;"><i class="fas fa-upload"></i> Upload & Register Template</button>
-                    </form>
-                  </div>
+                        <button type="submit" class="btn btn-primary" style="width: 100%;"><i class="fas fa-upload"></i> Upload & Register Template</button>
+                      </form>
+                    </div>
+                  ` : `
+                    <div class="flex-column gap-2" style="background-color: var(--background); padding: 1.5rem; border-radius: var(--radius-md); border: 1px solid var(--border); height: fit-content;">
+                      <h4 class="font-bold" style="font-size: 0.95rem; color: var(--text-muted);"><i class="fas fa-lock"></i> Upload Disabled</h4>
+                      <p class="text-muted" style="font-size: 0.85rem;">You do not have permission to upload master templates.</p>
+                    </div>
+                  `}
                 </div>
               </div>
 
@@ -3512,12 +3572,16 @@ export class UI {
                             </td>
                             <td>
                               <div class="flex gap-1">
-                                <button class="btn btn-primary btn-sm download-history-file-btn" data-id="${g.docId}">
-                                  <i class="fas fa-download"></i> Download
-                                </button>
-                                <button class="btn btn-danger btn-sm delete-history-doc-btn" data-id="${g.docId}">
-                                  <i class="fas fa-trash-alt"></i>
-                                </button>
+                                ${Auth.hasPermission('templates.download') ? `
+                                  <button class="btn btn-primary btn-sm download-history-file-btn" data-id="${g.docId}">
+                                    <i class="fas fa-download"></i> Download
+                                  </button>
+                                ` : ''}
+                                ${Auth.hasPermission('templates.delete') ? `
+                                  <button class="btn btn-danger btn-sm delete-history-doc-btn" data-id="${g.docId}">
+                                    <i class="fas fa-trash-alt"></i>
+                                  </button>
+                                ` : ''}
                               </div>
                             </td>
                           </tr>
@@ -3637,38 +3701,53 @@ export class UI {
           return await renderStudentPortalView(session);
         }
         const query = (appController.searchQuery || '').toLowerCase().trim();
-        const students = await VaultDB.getAll('students');
-        const faculty = await VaultDB.getAll('faculty');
-        const staff = await VaultDB.getAll('staff');
-        const documents = await VaultDB.getAll('documents');
+        const canViewStudents = Auth.hasPermission('students.view');
+        const canViewPhd = Auth.hasPermission('phd.view');
+        const canViewAnyStudent = canViewStudents || canViewPhd;
+        const canViewFaculty = Auth.hasPermission('faculty.view');
+        const canViewStaff = Auth.hasPermission('staff.view');
+        const canViewVault = Auth.hasPermission('vault.view');
 
-        // Filter arrays
-        const matchStudents = students.filter(s => 
-          s.name.toLowerCase().includes(query) || 
-          s.regNo.toLowerCase().includes(query) || 
-          (s.rollNo && s.rollNo.toLowerCase().includes(query)) ||
-          s.batch.toLowerCase().includes(query) ||
-          s.programme.toLowerCase().includes(query) ||
-          (s.supervisor && s.supervisor.toLowerCase().includes(query))
-        );
+        const [students, faculty, staff, documents] = await Promise.all([
+          canViewAnyStudent ? VaultDB.getAll('students') : Promise.resolve([]),
+          canViewFaculty ? VaultDB.getAll('faculty') : Promise.resolve([]),
+          canViewStaff ? VaultDB.getAll('staff') : Promise.resolve([]),
+          canViewVault ? VaultDB.getAll('documents') : Promise.resolve([])
+        ]);
 
-        const matchFaculty = faculty.filter(f => 
-          f.name.toLowerCase().includes(query) || 
-          f.facultyId.toLowerCase().includes(query) || 
+        // Filter arrays respecting module permissions
+        const matchStudents = students.filter(s => {
+          const isPhdStu = s.type === 'PhD';
+          if (isPhdStu && !canViewPhd) return false;
+          if (!isPhdStu && !canViewStudents) return false;
+          return (
+            s.name.toLowerCase().includes(query) ||
+            s.regNo.toLowerCase().includes(query) ||
+            (s.rollNo && s.rollNo.toLowerCase().includes(query)) ||
+            (s.batch && s.batch.toLowerCase().includes(query)) ||
+            (s.programme && s.programme.toLowerCase().includes(query)) ||
+            (Auth.hasPermission('phd.supervisor.view') && s.supervisor && s.supervisor.toLowerCase().includes(query))
+          );
+        });
+
+        const matchFaculty = canViewFaculty ? faculty.filter(f =>
+          f.name.toLowerCase().includes(query) ||
+          f.facultyId.toLowerCase().includes(query) ||
           (f.specialization && f.specialization.toLowerCase().includes(query))
-        );
+        ) : [];
 
-        const matchStaff = staff.filter(s => 
-          s.name.toLowerCase().includes(query) || 
-          s.staffId.toLowerCase().includes(query) || 
-          s.designation.toLowerCase().includes(query)
-        );
+        const matchStaff = canViewStaff ? staff.filter(s =>
+          s.name.toLowerCase().includes(query) ||
+          s.staffId.toLowerCase().includes(query) ||
+          (s.designation && s.designation.toLowerCase().includes(query))
+        ) : [];
 
-        const matchDocs = documents.filter(d => 
-          d.name.toLowerCase().includes(query) || 
+        const matchDocs = canViewVault ? documents.filter(d =>
+          (d.name.toLowerCase().includes(query) ||
           (d.description && d.description.toLowerCase().includes(query)) ||
-          d.category.toLowerCase().includes(query)
-        );
+          (d.category && d.category.toLowerCase().includes(query))) &&
+          (!d.restricted || Auth.hasPermission('vault.restricted.access'))
+        ) : [];
 
         const totalResults = matchStudents.length + matchFaculty.length + matchStaff.length + matchDocs.length;
 
@@ -3679,6 +3758,7 @@ export class UI {
           </div>
 
           <div class="flex-column gap-3">
+            ${canViewAnyStudent ? `
             <!-- Student Matches -->
             <div class="panel">
               <h3 class="panel-title" style="color: var(--primary); margin-bottom: 1rem;"><i class="fas fa-graduation-cap"></i> Student Matches (${matchStudents.length})</h3>
@@ -3705,9 +3785,11 @@ export class UI {
                         <td>${s.programme}</td>
                         <td>${s.batch}</td>
                         <td>
-                          <button class="btn btn-secondary btn-sm quick-search-navigate" data-view="${s.type === 'PhD' ? 'phd_profile_detail' : s.type === 'UG' ? 'ug_students' : 'pg_students'}" data-id="${s.regNo}">
-                            Go To Profile
-                          </button>
+                          ${(s.type === 'PhD' ? Auth.hasPermission('phd.profile') : Auth.hasPermission('students.profile')) ? `
+                            <button class="btn btn-secondary btn-sm quick-search-navigate" data-view="${s.type === 'PhD' ? 'phd_profile_detail' : s.type === 'UG' ? 'ug_students' : 'pg_students'}" data-id="${s.regNo}">
+                              Go To Profile
+                            </button>
+                          ` : '<span class="text-muted" style="font-size:0.8rem;">View Only</span>'}
                         </td>
                       </tr>
                     `).join('')}
@@ -3715,7 +3797,9 @@ export class UI {
                 </table>
               </div>
             </div>
+            ` : ''}
 
+            ${canViewFaculty ? `
             <!-- Faculty Matches -->
             <div class="panel">
               <h3 class="panel-title" style="color: var(--success); margin-bottom: 1rem;"><i class="fas fa-user-tie"></i> Faculty Matches (${matchFaculty.length})</h3>
@@ -3750,7 +3834,9 @@ export class UI {
                 </table>
               </div>
             </div>
+            ` : ''}
 
+            ${canViewVault ? `
             <!-- Documents Matches -->
             <div class="panel">
               <h3 class="panel-title" style="color: var(--danger); margin-bottom: 1rem;"><i class="fas fa-file-invoice"></i> Repository Matches (${matchDocs.length})</h3>
@@ -3777,8 +3863,8 @@ export class UI {
                         <td>
                             <div class="flex gap-1 align-center">
                               <button class="btn btn-secondary btn-sm" onclick="window.viewDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Show"><i class="fas fa-eye"></i></button>
-                              <button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>
-                              <button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>
+                              ${Auth.hasPermission('vault.print') ? `<button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>` : ''}
+                              ${Auth.hasPermission('vault.download') ? `<button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.fileBase64.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>` : ''}
                             </div>
                         </td>
                       </tr>
@@ -3787,12 +3873,14 @@ export class UI {
                 </table>
               </div>
             </div>
+            ` : ''}
           </div>
         `;
       }
 
       case 'admin_backups': {
-        const logs = await VaultDB.getAll('activity_logs');
+        const canModifySettings = Auth.hasPermission('admin.settings.modify');
+        const logs = Auth.hasPermission('admin.logs.view') ? await VaultDB.getAll('activity_logs') : [];
         const backupLogs = logs.filter(l => l.action.includes('BACKUP') || l.action.includes('RESTORE'));
 
         return `
@@ -3803,46 +3891,58 @@ export class UI {
               <div class="panel flex-column gap-2" style="flex: 1; min-width: 280px; margin-bottom: 0; background-color: var(--background);">
                 <h4 class="font-bold"><i class="fas fa-file-export" style="color: var(--primary);"></i> Database Export</h4>
                 <p style="font-size: 0.85rem; color: var(--text-muted);">Download a copy of all information, student directories, logs, settings, and documents as a local JSON file.</p>
-                <button id="trigger-export-btn" class="btn btn-primary w-100" style="margin-top: auto; font-weight: 700;">
-                  <i class="fas fa-file-download"></i> Download JSON Backup
-                </button>
+                ${Auth.hasPermission('admin.settings.view') || canModifySettings ? `
+                  <button id="trigger-export-btn" class="btn btn-primary w-100" style="margin-top: auto; font-weight: 700;">
+                    <i class="fas fa-file-download"></i> Download JSON Backup
+                  </button>
+                ` : ''}
               </div>
 
-              <div class="panel flex-column gap-2" style="flex: 1; min-width: 280px; margin-bottom: 0; background-color: var(--background);">
-                <h4 class="font-bold"><i class="fas fa-file-import" style="color: var(--secondary);"></i> Database Restore</h4>
-                <p style="font-size: 0.85rem; color: var(--text-muted);">Warning: Restoring the database will replace all current database entries and documents with the backup file data.</p>
-                <div class="form-group" style="margin-top: 0.5rem;">
-                  <input type="file" id="restore-file-input" class="form-control" accept="application/json">
+              ${canModifySettings ? `
+                <div class="panel flex-column gap-2" style="flex: 1; min-width: 280px; margin-bottom: 0; background-color: var(--background);">
+                  <h4 class="font-bold"><i class="fas fa-file-import" style="color: var(--secondary);"></i> Database Restore</h4>
+                  <p style="font-size: 0.85rem; color: var(--text-muted);">Warning: Restoring the database will replace all current database entries and documents with the backup file data.</p>
+                  <div class="form-group" style="margin-top: 0.5rem;">
+                    <input type="file" id="restore-file-input" class="form-control" accept="application/json">
+                  </div>
+                  <button id="trigger-restore-btn" class="btn btn-secondary w-100" style="border-color: var(--secondary); color: var(--secondary); margin-top: auto;">
+                    <i class="fas fa-upload"></i> Restore from JSON
+                  </button>
                 </div>
-                <button id="trigger-restore-btn" class="btn btn-secondary w-100" style="border-color: var(--secondary); color: var(--secondary); margin-top: auto;">
-                  <i class="fas fa-upload"></i> Restore from JSON
-                </button>
-              </div>
 
-              <div class="panel flex-column gap-2" style="flex: 1; min-width: 280px; margin-bottom: 0; background-color: var(--background);">
-                <h4 class="font-bold"><i class="fas fa-undo-alt" style="color: var(--danger);"></i> Restore Seed Data</h4>
-                <p style="font-size: 0.85rem; color: var(--text-muted);">Reset the entire database back to default seeded records. Restores all original PhD scholars, faculty, and staff lists.</p>
-                <button id="trigger-seed-reset-btn" class="btn btn-danger w-100" style="margin-top: auto; font-weight: 700;">
-                  <i class="fas fa-undo-alt"></i> Restore Default Seed Lists
-                </button>
+                <div class="panel flex-column gap-2" style="flex: 1; min-width: 280px; margin-bottom: 0; background-color: var(--background);">
+                  <h4 class="font-bold"><i class="fas fa-undo-alt" style="color: var(--danger);"></i> Restore Seed Data</h4>
+                  <p style="font-size: 0.85rem; color: var(--text-muted);">Reset the entire database back to default seeded records. Restores all original PhD scholars, faculty, and staff lists.</p>
+                  <button id="trigger-seed-reset-btn" class="btn btn-danger w-100" style="margin-top: auto; font-weight: 700;">
+                    <i class="fas fa-undo-alt"></i> Restore Default Seed Lists
+                  </button>
+                </div>
+              ` : `
+                <div class="panel flex-column gap-2" style="flex: 1; min-width: 280px; margin-bottom: 0; background-color: var(--background);">
+                  <h4 class="font-bold text-muted"><i class="fas fa-lock"></i> Modification Disabled</h4>
+                  <p style="font-size: 0.85rem; color: var(--text-muted);">Database restore, seed reset, and AI key modification require the <strong>Modify System Settings</strong> permission.</p>
+                </div>
+              `}
             </div>
           </div>
 
-          <div class="panel animate-fade-in" style="margin-top: 1.5rem;">
-            <h3 class="panel-title" style="margin-bottom: 1rem;"><i class="fas fa-brain" style="color: var(--primary);"></i> Gemini AI Document Auto-Extraction</h3>
-            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1.5rem;">
-              Provide a Gemini API Key to enable high-precision AI document scanning. When you upload any student document (e.g. Allocation Letters, Synopsis Letters, Progress Reports, NOCs), Gemini will automatically parse the content to update the student's profile details automatically.
-            </p>
-            <div class="flex gap-2 align-end flex-wrap">
-              <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 250px;">
-                <label class="form-label">Gemini API Key</label>
-                <input type="password" id="gemini-api-key-input" class="form-control" placeholder="Enter your Gemini API Key..." style="padding-left:1rem;">
+          ${canModifySettings ? `
+            <div class="panel animate-fade-in" style="margin-top: 1.5rem;">
+              <h3 class="panel-title" style="margin-bottom: 1rem;"><i class="fas fa-brain" style="color: var(--primary);"></i> Gemini AI Document Auto-Extraction</h3>
+              <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1.5rem;">
+                Provide a Gemini API Key to enable high-precision AI document scanning. When you upload any student document (e.g. Allocation Letters, Synopsis Letters, Progress Reports, NOCs), Gemini will automatically parse the content to update the student's profile details automatically.
+              </p>
+              <div class="flex gap-2 align-end flex-wrap">
+                <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 250px;">
+                  <label class="form-label">Gemini API Key</label>
+                  <input type="password" id="gemini-api-key-input" class="form-control" placeholder="Enter your Gemini API Key..." style="padding-left:1rem;">
+                </div>
+                <button id="save-gemini-key-btn" class="btn btn-primary" style="height: 38px;">Save Key</button>
+                <button id="clear-gemini-key-btn" class="btn btn-secondary" style="height: 38px;">Clear Key</button>
               </div>
-              <button id="save-gemini-key-btn" class="btn btn-primary" style="height: 38px;">Save Key</button>
-              <button id="clear-gemini-key-btn" class="btn btn-secondary" style="height: 38px;">Clear Key</button>
+              <div id="gemini-key-status" style="font-size: 0.85rem; margin-top: 0.75rem; font-weight: 600;"></div>
             </div>
-            <div id="gemini-key-status" style="font-size: 0.85rem; margin-top: 0.75rem; font-weight: 600;"></div>
-          </div>
+          ` : ''}
 
           <div class="panel">
             <h3 class="panel-title" style="margin-bottom: 1rem;"><i class="fas fa-history"></i> Backup History Logs</h3>
@@ -3943,7 +4043,15 @@ export class UI {
 
   // Render a specific sub-tab HTML inside the PhD Scholar Detail Panel
   static renderPhdTab(p, tab) {
-    const editPermitted = Auth.hasPermission('phd.edit') || Auth.hasPermission('phd.docs.upload');
+    const canEditPhd = Auth.hasPermission('phd.edit');
+    const canUploadPhdDocs = Auth.hasPermission('phd.docs.upload');
+    const canDownloadPhdDocs = Auth.hasPermission('phd.docs.download');
+    const canDeletePhdDocs = Auth.hasPermission('phd.docs.delete');
+    const canPrintPhdDocs = Auth.hasPermission('vault.print');
+    const canViewPhdSupervisors = Auth.hasPermission('phd.supervisor.view');
+    const canViewPhdVault = Auth.hasPermission('phd.vault.view');
+    const canViewPhdMarks = Auth.hasPermission('phd.marks.view');
+    const canViewPhdProgress = Auth.hasPermission('phd.progress.view');
     
     // Helper to get vault document record across all slots and fallbacks
     const hasDocPayload = (d) => !!(d && (d.fileBase64 || d.file || (typeof d === 'string' && d.trim().length > 0)));
@@ -4068,7 +4176,7 @@ export class UI {
         return `
           <div class="flex gap-2 align-center">
             <span class="text-muted" style="font-size: 0.82rem; font-style: italic;">No document uploaded</span>
-            ${editPermitted && deleteKey ? `
+            ${canUploadPhdDocs && deleteKey ? `
               <button type="button" class="btn btn-outline-primary btn-sm" onclick="window.openDirectSlotUploadModal('${p.regNo}', '${deleteKey}')" title="Upload Document for this Category" style="padding: 0.2rem 0.55rem; font-size: 0.78rem;">
                 <i class="fas fa-arrow-up-from-bracket"></i> Upload
               </button>
@@ -4086,16 +4194,22 @@ export class UI {
           <button type="button" class="btn btn-secondary btn-sm" onclick="window.viewDocByKey('${docKey}')" title="View Document" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">
             <i class="fas fa-eye text-primary"></i> View
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${docKey}')" title="Download Document" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">
-            <i class="fas fa-download"></i> Download
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${docKey}')" title="Print Document" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">
-            <i class="fas fa-print"></i> Print
-          </button>
-          ${editPermitted && deleteKey ? `
+          ${canDownloadPhdDocs ? `
+            <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${docKey}')" title="Download Document" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">
+              <i class="fas fa-download"></i> Download
+            </button>
+          ` : ''}
+          ${canPrintPhdDocs ? `
+            <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${docKey}')" title="Print Document" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">
+              <i class="fas fa-print"></i> Print
+            </button>
+          ` : ''}
+          ${canUploadPhdDocs && deleteKey ? `
             <button type="button" class="btn btn-secondary btn-sm" onclick="window.openDirectSlotUploadModal('${p.regNo}', '${deleteKey}')" title="Replace / Re-upload Document" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">
               <i class="fas fa-arrow-up-from-bracket text-primary"></i> Replace
             </button>
+          ` : ''}
+          ${canDeletePhdDocs && deleteKey ? `
             <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteScholarDocument('${deleteKey}')" title="Delete Document" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">
               <i class="fas fa-trash"></i> Delete
             </button>
@@ -4115,7 +4229,7 @@ export class UI {
             <div class="flex-column gap-2" style="flex: 1.2; min-width: 320px;">
               <div class="flex justify-between align-center" style="border-bottom: 1px solid var(--border); padding-bottom: 0.25rem;">
                 <h4 style="color: var(--primary); margin: 0;">Student Information</h4>
-                ${editPermitted ? `
+                ${canEditPhd ? `
                   <button id="edit-scholar-info-btn" class="btn btn-outline-primary btn-sm">
                     <i class="fas fa-pen-to-square"></i> Edit Profile
                   </button>
@@ -4132,8 +4246,8 @@ export class UI {
                 ${p.guideAllocationDate ? `<span class="text-muted">Guide Allocation Date:</span> <span>${p.guideAllocationDate}</span>` : ''}
                 ${(p.admissionYear || p.batch || p.admissionDate) ? `<span class="text-muted">Year of Admission:</span> <strong>${p.admissionYear || p.batch || p.admissionDate.substring(0, 4)}</strong>` : ''}
                 ${p.admissionDate ? `<span class="text-muted">Admission Date:</span> <span>${p.admissionDate}</span>` : ''}
-                ${(p.supervisor || p.racSupervisor) ? `<span class="text-muted">Supervisor Name:</span> <strong class="text-primary">${p.supervisor || p.racSupervisor}</strong>` : ''}
-                ${p.coSupervisor ? `<span class="text-muted">Co-Supervisor:</span> <span>${p.coSupervisor}</span>` : ''}
+                ${canViewPhdSupervisors && (p.supervisor || p.racSupervisor) ? `<span class="text-muted">Supervisor Name:</span> <strong class="text-primary">${p.supervisor || p.racSupervisor}</strong>` : ''}
+                ${canViewPhdSupervisors && p.coSupervisor ? `<span class="text-muted">Co-Supervisor:</span> <span>${p.coSupervisor}</span>` : ''}
                 ${p.department ? `<span class="text-muted">Department / School:</span> <span>${p.department}</span>` : ''}
                 ${(p.researchTopic || p.thesisTitle) ? `<span class="text-muted">Research Topic:</span> <strong>${p.researchTopic || p.thesisTitle}</strong>` : ''}
                 <span class="text-muted">Academic Status:</span> 
@@ -4144,21 +4258,23 @@ export class UI {
                 </span>
               </div>
 
-              <!-- Supervisor Allocation Letter Card -->
-              <div style="margin-top: 0.5rem; background-color: var(--surface); padding: 0.85rem; border-radius: var(--radius-sm); border: 1px solid var(--border);">
-                <div class="flex justify-between align-center flex-wrap gap-2" style="margin-bottom: 0.5rem;">
-                  <strong style="color: var(--text);"><i class="fas fa-file-signature text-primary"></i> Research Supervisor Allocation Letter:</strong>
-                  ${guideDoc ? `<span class="text-muted" style="font-size: 0.78rem;">${guideDoc.name}</span>` : ''}
+              ${canViewPhdSupervisors ? `
+                <!-- Supervisor Allocation Letter Card -->
+                <div style="margin-top: 0.5rem; background-color: var(--surface); padding: 0.85rem; border-radius: var(--radius-sm); border: 1px solid var(--border);">
+                  <div class="flex justify-between align-center flex-wrap gap-2" style="margin-bottom: 0.5rem;">
+                    <strong style="color: var(--text);"><i class="fas fa-file-signature text-primary"></i> Research Supervisor Allocation Letter:</strong>
+                    ${guideDoc ? `<span class="text-muted" style="font-size: 0.78rem;">${guideDoc.name}</span>` : ''}
+                  </div>
+                  ${renderDocActions(guideDoc, `Guide_Allocation_${p.regNo}.pdf`, 'guideLetter')}
                 </div>
-                ${renderDocActions(guideDoc, `Guide_Allocation_${p.regNo}.pdf`, 'guideLetter')}
-              </div>
+              ` : ''}
             </div>
 
             <!-- Modifications History Log Card -->
             <div class="flex-column gap-2" style="flex: 1.3; min-width: 340px;">
               <div class="flex justify-between align-center" style="border-bottom: 1px solid var(--border); padding-bottom: 0.25rem;">
                 <h4 style="color: var(--primary); margin: 0;"><i class="fas fa-clock-rotate-left"></i> Modifications & Changes Log</h4>
-                ${editPermitted ? `
+                ${canEditPhd ? `
                   <button id="add-modification-entry-btn" class="btn btn-secondary btn-sm">
                     <i class="fas fa-plus"></i> Add Note
                   </button>
@@ -4200,6 +4316,9 @@ export class UI {
       }
 
       case 'rac': {
+        if (!canViewPhdSupervisors) {
+          return `<div class="panel text-center text-muted" style="padding:2rem;"><i class="fas fa-lock"></i> Supervisor & RGC Committee viewing permission is disabled for your account.</div>`;
+        }
         const racDoc = getVaultDoc('racCommitteeOrder');
         const revisedDoc = getVaultDoc('revisedCommitteeOrder');
         const hasMembers = !!(p.racMember1 || p.racMember2 || p.racMember3 || p.racMember4 || p.racMember5 || p.racExternal || (p.racMembers && p.racMembers.length > 0));
@@ -4215,7 +4334,7 @@ export class UI {
                   ${(p.courseName || p.programme) ? `<div class="text-muted" style="font-size: 0.82rem; margin-top: 0.2rem;">Course: <strong>${p.courseName || p.programme}</strong></div>` : ''}
                 </div>
                 <div class="flex gap-2 align-center">
-                  ${editPermitted ? `
+                  ${canEditPhd ? `
                     <button id="record-rgc-revision-btn" class="btn btn-secondary btn-sm" style="background: linear-gradient(135deg, rgba(147, 51, 234, 0.1), rgba(79, 70, 229, 0.1)); border: 1.5px solid #9333ea; color: #9333ea; font-weight: 600;">
                       <i class="fas fa-rotate"></i> Record Committee Revision
                     </button>
@@ -4363,13 +4482,17 @@ export class UI {
                               <button type="button" class="btn btn-secondary btn-sm" onclick="window.viewDocByKey('${histDocKey}')" title="View" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
                                 <i class="fas fa-eye text-primary"></i> View
                               </button>
-                              <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${histDocKey}')" title="Download" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
-                                <i class="fas fa-download"></i> Download
-                              </button>
-                              <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${histDocKey}')" title="Print" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
-                                <i class="fas fa-print"></i> Print
-                              </button>
-                              ${editPermitted ? `
+                              ${canDownloadPhdDocs ? `
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${histDocKey}')" title="Download" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
+                                  <i class="fas fa-download"></i> Download
+                                </button>
+                              ` : ''}
+                              ${canPrintPhdDocs ? `
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${histDocKey}')" title="Print" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
+                                  <i class="fas fa-print"></i> Print
+                                </button>
+                              ` : ''}
+                              ${canDeletePhdDocs ? `
                                 <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteArchivedCommitteeDoc(${hIdx})" title="Delete" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
                                   <i class="fas fa-trash"></i> Delete
                                 </button>
@@ -4641,6 +4764,9 @@ export class UI {
       }
 
       case 'progress': {
+        if (!canViewPhdProgress) {
+          return `<div class="panel text-center text-muted" style="padding:2rem;"><i class="fas fa-lock"></i> Progress Reports viewing permission is disabled for your account.</div>`;
+        }
         const progressReports = Array.isArray(p.progressReports) ? p.progressReports : [];
         const progressNoticeDoc = getVaultDoc('progressReportNotice');
         
@@ -4692,10 +4818,12 @@ export class UI {
                 </p>
               </div>
               <div class="flex gap-2 align-center flex-wrap">
-                <button id="upload-progress-notice-btn" class="btn btn-secondary btn-sm" style="background: linear-gradient(135deg, rgba(147, 51, 234, 0.12), rgba(79, 70, 229, 0.12)); border: 1.5px solid #9333ea; color: #9333ea; font-weight: 600;">
-                  <i class="fas fa-file-invoice"></i> Upload Progress Notice (Multi-Student)
-                </button>
-                ${editPermitted ? `
+                ${canUploadPhdDocs ? `
+                  <button id="upload-progress-notice-btn" class="btn btn-secondary btn-sm" style="background: linear-gradient(135deg, rgba(147, 51, 234, 0.12), rgba(79, 70, 229, 0.12)); border: 1.5px solid #9333ea; color: #9333ea; font-weight: 600;">
+                    <i class="fas fa-file-invoice"></i> Upload Progress Notice (Multi-Student)
+                  </button>
+                ` : ''}
+                ${canEditPhd ? `
                   <button id="update-sem-status-btn" class="btn btn-primary btn-sm">
                     <i class="fas fa-pen-to-square"></i> Update Semester Status
                   </button>
@@ -4730,7 +4858,7 @@ export class UI {
                     <th style="width: 140px;">Date Submitted</th>
                     <th>Remarks / RGC Evaluation</th>
                     <th style="width: 240px;">Document Actions</th>
-                    ${editPermitted ? `<th style="width: 90px;" class="text-center">Action</th>` : ''}
+                    ${canEditPhd ? `<th style="width: 90px;" class="text-center">Action</th>` : ''}
                   </tr>
                 </thead>
                 <tbody>
@@ -4755,13 +4883,17 @@ export class UI {
                             <button type="button" class="btn btn-secondary btn-sm" onclick="window.viewDocByKey('${semDocKey}')" title="View" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
                               <i class="fas fa-eye text-primary"></i> View
                             </button>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${semDocKey}')" title="Download" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
-                              <i class="fas fa-download"></i> Download
-                            </button>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${semDocKey}')" title="Print" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
-                              <i class="fas fa-print"></i> Print
-                            </button>
-                            ${editPermitted ? `
+                            ${canDownloadPhdDocs ? `
+                              <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${semDocKey}')" title="Download" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
+                                <i class="fas fa-download"></i> Download
+                              </button>
+                            ` : ''}
+                            ${canPrintPhdDocs ? `
+                              <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${semDocKey}')" title="Print" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
+                                <i class="fas fa-print"></i> Print
+                              </button>
+                            ` : ''}
+                            ${canDeletePhdDocs ? `
                               <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteSemesterProgressDoc('${sd.semester}')" title="Delete File" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
                                 <i class="fas fa-trash"></i> Delete
                               </button>
@@ -4769,7 +4901,7 @@ export class UI {
                           </div>
                         ` : `<span class="text-muted" style="font-size: 0.8rem; font-style: italic;">No report file</span>`}
                       </td>
-                      ${editPermitted ? `
+                      ${canEditPhd ? `
                         <td class="text-center">
                           <button type="button" class="btn btn-secondary btn-sm" onclick="window.quickToggleSemesterStatus('${sd.semester}', '${sd.status === 'Submitted' ? 'Not Submitted' : 'Submitted'}')" title="Toggle Submitted / Not Submitted" style="padding: 0.2rem 0.4rem; font-size: 0.75rem;">
                             <i class="fas fa-rotate text-primary"></i> Toggle
@@ -4787,6 +4919,9 @@ export class UI {
       }
 
       case 'vault': {
+        if (!canViewPhdVault) {
+          return `<div class="panel text-center text-muted" style="padding:2rem;"><i class="fas fa-lock"></i> Student Vault viewing permission is disabled for your account.</div>`;
+        }
         const renderVaultSlot = (key, label, fallbackName) => {
           const doc = getVaultDoc(key);
           return `
@@ -4904,7 +5039,7 @@ export class UI {
                 </h5>
                 <div class="flex gap-2 align-center">
                   <span class="text-muted" style="font-size: 0.8rem;">${customDocs.length} archived file(s)</span>
-                  ${editPermitted ? `
+                  ${canUploadPhdDocs ? `
                     <button type="button" class="btn btn-outline-primary btn-sm" onclick="window.openDirectSlotUploadModal('${p.regNo}', 'customDocument')" style="font-size: 0.8rem; padding: 0.25rem 0.6rem;">
                       <i class="fas fa-plus"></i> Upload Document
                     </button>
@@ -4936,13 +5071,17 @@ export class UI {
                               <button type="button" class="btn btn-secondary btn-sm" onclick="window.viewDocByKey('${docKey}')" title="View" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
                                 <i class="fas fa-eye text-primary"></i> View
                               </button>
-                              <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${docKey}')" title="Download" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
-                                <i class="fas fa-download"></i> Download
-                              </button>
-                              <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${docKey}')" title="Print" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
-                                <i class="fas fa-print"></i> Print
-                              </button>
-                              ${editPermitted ? `
+                              ${canDownloadPhdDocs ? `
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="window.downloadDocByKey('${docKey}')" title="Download" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
+                                  <i class="fas fa-download"></i> Download
+                                </button>
+                              ` : ''}
+                              ${canPrintPhdDocs ? `
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="window.printDocByKey('${docKey}')" title="Print" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
+                                  <i class="fas fa-print"></i> Print
+                                </button>
+                              ` : ''}
+                              ${canDeletePhdDocs ? `
                                 <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteCustomVaultDoc(${doc._sourceIdx !== undefined ? doc._sourceIdx : idx}, '${doc._sourceType || 'vaultFiles'}', '${doc._docId || ''}')" title="Delete File" style="padding: 0.2rem 0.4rem; font-size: 0.78rem;">
                                   <i class="fas fa-trash"></i> Delete
                                 </button>
@@ -4957,36 +5096,38 @@ export class UI {
               </div>
             </div>
 
-            <!-- Coursework Marks Sheet Archives -->
-            <div style="margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 1rem;">
-              <h5 style="color: var(--primary); margin-bottom: 0.75rem;"><i class="fas fa-file-lines"></i> Coursework & Marks Sheet Archives</h5>
-              <div class="table-container" style="max-height: 250px; overflow-y: auto;">
-                <table class="data-table" style="font-size: 0.85rem; width: 100%;">
-                  <thead>
-                    <tr>
-                      <th>Semester</th>
-                      <th>Document Name</th>
-                      <th>Upload Date</th>
-                      <th style="width: 240px;">Document Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${marksRecords.length === 0 ? `
-                      <tr><td colspan="4" class="text-center text-muted" style="padding: 1rem;">No coursework marks records uploaded yet.</td></tr>
-                    ` : marksRecords.map(m => `
+            ${canViewPhdMarks ? `
+              <!-- Coursework Marks Sheet Archives -->
+              <div style="margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 1rem;">
+                <h5 style="color: var(--primary); margin-bottom: 0.75rem;"><i class="fas fa-file-lines"></i> Coursework & Marks Sheet Archives</h5>
+                <div class="table-container" style="max-height: 250px; overflow-y: auto;">
+                  <table class="data-table" style="font-size: 0.85rem; width: 100%;">
+                    <thead>
                       <tr>
-                        <td class="font-semibold">Semester ${m.semester}</td>
-                        <td>${m.name || 'Marks_Sheet.pdf'}</td>
-                        <td>${new Date(m.uploadDate).toLocaleDateString()}</td>
-                        <td>
-                          ${renderDocActions(m, m.name || 'Marks_Sheet.pdf', null)}
-                        </td>
+                        <th>Semester</th>
+                        <th>Document Name</th>
+                        <th>Upload Date</th>
+                        <th style="width: 240px;">Document Actions</th>
                       </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      ${marksRecords.length === 0 ? `
+                        <tr><td colspan="4" class="text-center text-muted" style="padding: 1rem;">No coursework marks records uploaded yet.</td></tr>
+                      ` : marksRecords.map(m => `
+                        <tr>
+                          <td class="font-semibold">Semester ${m.semester}</td>
+                          <td>${m.name || 'Marks_Sheet.pdf'}</td>
+                          <td>${new Date(m.uploadDate).toLocaleDateString()}</td>
+                          <td>
+                            ${renderDocActions(m, m.name || 'Marks_Sheet.pdf', null)}
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
+            ` : ''}
 
           </div>
         `;
@@ -5791,7 +5932,9 @@ export class UI {
         btn.addEventListener('click', async () => {
           const regNo = btn.getAttribute('data-id');
           const s = await VaultDB.get('students', regNo);
-          const editPermitted = Auth.hasPermission('issue_noc');
+          const canIssueNoc = Auth.hasPermission('students.edit');
+          const canUploadNocFile = Auth.hasPermission('students.docs.upload');
+          const editPermitted = canIssueNoc || canUploadNocFile;
 
           const nextNocNo = s.nocNumber || `NOC/${type}/${new Date().getFullYear()}/${Math.floor(100 + Math.random() * 900)}`;
           const today = s.nocIssueDate || new Date().toISOString().split('T')[0];
@@ -5811,14 +5954,16 @@ export class UI {
                     <div style="grid-column: span 2;"><strong>Purpose:</strong> ${s.nocPurpose}</div>
                   </div>
                   <div class="flex gap-2" style="margin-top: 1rem;">
-                    <button id="print-noc-doc" class="btn btn-primary btn-sm">
-                      <i class="fas fa-print"></i> Print / Download NOC
-                    </button>
+                    ${(Auth.hasPermission('vault.print') || Auth.hasPermission('students.docs.download')) ? `
+                      <button id="print-noc-doc" class="btn btn-primary btn-sm">
+                        <i class="fas fa-print"></i> Print / Download NOC
+                      </button>
+                    ` : ''}
                     ${s.nocFile ? `
                       <div class="flex gap-1 align-center">
-                        <button class="btn btn-secondary btn-sm" onclick="window.viewDocument('${s.nocFile.replace(/'/g, "\\'")}', 'Signed_NOC_${s.regNo}.pdf')" title="Show"><i class="fas fa-eye"></i> Show</button>
-                        <button class="btn btn-secondary btn-sm" onclick="window.printDocument('${s.nocFile.replace(/'/g, "\\'")}', 'Signed_NOC_${s.regNo}.pdf')" title="Print"><i class="fas fa-print"></i> Print</button>
-                        <button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${s.nocFile.replace(/'/g, "\\'")}', 'Signed_NOC_${s.regNo}.pdf')" title="Download"><i class="fas fa-download"></i> Download</button>
+                        ${Auth.hasPermission('students.docs.view') ? `<button class="btn btn-secondary btn-sm" onclick="window.viewDocument('${s.nocFile.replace(/'/g, "\\'")}', 'Signed_NOC_${s.regNo}.pdf')" title="Show"><i class="fas fa-eye"></i> Show</button>` : ''}
+                        ${Auth.hasPermission('vault.print') ? `<button class="btn btn-secondary btn-sm" onclick="window.printDocument('${s.nocFile.replace(/'/g, "\\'")}', 'Signed_NOC_${s.regNo}.pdf')" title="Print"><i class="fas fa-print"></i> Print</button>` : ''}
+                        ${Auth.hasPermission('students.docs.download') ? `<button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${s.nocFile.replace(/'/g, "\\'")}', 'Signed_NOC_${s.regNo}.pdf')" title="Download"><i class="fas fa-download"></i> Download</button>` : ''}
                       </div>
                     ` : ''}
                   </div>
@@ -5848,10 +5993,12 @@ export class UI {
                       <label class="form-label">Purpose / Description</label>
                       <textarea id="noc-purpose" class="form-control" placeholder="e.g. Permission for Summer Internship at ISRO" style="padding-left: 1rem; min-height: 80px;" required>${s.nocPurpose || ''}</textarea>
                     </div>
-                    <div class="form-group">
-                      <label class="form-label">Upload Signed NOC copy (PDF/Image - optional)</label>
-                      <input type="file" id="noc-signed-file" class="form-control" style="padding-left: 1rem;" accept="application/pdf,image/*">
-                    </div>
+                    ${canUploadNocFile ? `
+                      <div class="form-group">
+                        <label class="form-label">Upload Signed NOC copy (PDF/Image - optional)</label>
+                        <input type="file" id="noc-signed-file" class="form-control" style="padding-left: 1rem;" accept="application/pdf,image/*">
+                      </div>
+                    ` : ''}
                   </div>
 
                   <div class="flex justify-end gap-2" style="margin-top: 1.5rem;">
@@ -6254,13 +6401,13 @@ export class UI {
                               <strong>${courseVal}</strong>
                             </div>
                           ` : ''}
-                          ${supVal ? `
+                          ${Auth.hasPermission('phd.supervisor.view') && supVal ? `
                             <div style="margin-bottom: 0.4rem;">
                               <span class="text-muted"><i class="fas fa-user-tie" style="width: 16px;"></i> Research Supervisor:</span> 
                               <strong>${supVal}</strong>
                             </div>
                           ` : ''}
-                          ${coSupVal ? `
+                          ${Auth.hasPermission('phd.supervisor.view') && coSupVal ? `
                             <div>
                               <span class="text-muted"><i class="fas fa-users" style="width: 16px;"></i> Co-Supervisor:</span> 
                               <strong>${coSupVal}</strong>
@@ -6278,9 +6425,11 @@ export class UI {
                     </div>
 
                     <div class="flex gap-1 justify-end" style="border-top: 1px solid var(--border); padding-top: 1rem; margin-top: auto; width: 100%;">
-                      <button class="btn btn-primary btn-sm view-phd-profile-btn" data-id="${p.regNo}" style="flex: 1; justify-content: center;">
-                        <i class="fas fa-folder-open"></i> Profile
-                      </button>
+                      ${Auth.hasPermission('phd.profile') ? `
+                        <button class="btn btn-primary btn-sm view-phd-profile-btn" data-id="${p.regNo}" style="flex: 1; justify-content: center;">
+                          <i class="fas fa-folder-open"></i> Profile
+                        </button>
+                      ` : ''}
                       ${Auth.hasPermission('phd.edit') || Auth.hasPermission('phd.delete') ? `
                         ${activeTab === 'active' ? `
                           ${Auth.hasPermission('phd.edit') ? `
@@ -6332,10 +6481,10 @@ export class UI {
                       <th>Specialization</th>
                       ${activeTab === 'past' ? `
                         <th>Archive Details</th>
-                      ` : `
+                      ` : (Auth.hasPermission('phd.supervisor.view') ? `
                         <th>Research Supervisor</th>
                         <th>Co-Supervisor</th>
-                      `}
+                      ` : '')}
                       <th>Status</th>
                       <th>Actions</th>
                     </tr>
@@ -6356,10 +6505,10 @@ export class UI {
                             ${p.archivedBy ? `<div style="margin-top: 0.15rem;"><i class="fas fa-user-shield text-muted"></i> By: <strong>${p.archivedBy}</strong></div>` : ''}
                             ${p.archiveReason ? `<div class="text-muted" style="margin-top: 0.15rem; font-style: italic;">Reason: "${p.archiveReason}"</div>` : ''}
                           </td>
-                        ` : `
+                        ` : (Auth.hasPermission('phd.supervisor.view') ? `
                           <td>${p.supervisor || ''}</td>
                           <td>${p.coSupervisor || ''}</td>
-                        `}
+                        ` : '')}
                         <td>
                           <span class="badge ${
                             p.status === 'active' || !p.status ? 'badge-success' : 
@@ -6379,9 +6528,11 @@ export class UI {
                         </td>
                         <td>
                           <div class="flex gap-1">
-                            <button class="btn btn-primary btn-sm view-phd-profile-btn" data-id="${p.regNo}">
-                              <i class="fas fa-folder-open"></i> Profile
-                            </button>
+                            ${Auth.hasPermission('phd.profile') ? `
+                              <button class="btn btn-primary btn-sm view-phd-profile-btn" data-id="${p.regNo}">
+                                <i class="fas fa-folder-open"></i> Profile
+                              </button>
+                            ` : ''}
                             ${Auth.hasPermission('phd.edit') || Auth.hasPermission('phd.delete') ? `
                               ${activeTab === 'active' ? `
                                 ${Auth.hasPermission('phd.edit') ? `
@@ -6921,6 +7072,10 @@ export class UI {
       const profileSmartUploadBtn = document.getElementById('profile-smart-upload-btn');
       if (profileSmartUploadBtn) {
         profileSmartUploadBtn.onclick = () => {
+          if (!Auth.hasPermission('phd.docs.upload')) {
+            appController.showToast('Access Denied: You do not have permission to upload PhD documents.', 'danger');
+            return;
+          }
           const bodyHtml = `
             <div class="flex-column gap-3 animate-fade-in" style="font-size: 0.95rem;">
               <p class="text-muted" style="margin-bottom: 0.5rem;">
@@ -7028,6 +7183,10 @@ export class UI {
       const profileBulkUploadBtn = document.getElementById('profile-bulk-upload-btn');
       if (profileBulkUploadBtn) {
         profileBulkUploadBtn.onclick = () => {
+          if (!Auth.hasPermission('phd.docs.upload')) {
+            appController.showToast('Access Denied: You do not have permission to upload PhD documents.', 'danger');
+            return;
+          }
           window.openBulkPhdDocumentIngestModal(regNo, appController);
         };
       }
@@ -7549,6 +7708,10 @@ export class UI {
       const uploadNoticeBtn = document.getElementById('upload-progress-notice-btn');
       if (uploadNoticeBtn) {
         uploadNoticeBtn.onclick = async () => {
+          if (!Auth.hasPermission('phd.docs.upload')) {
+            appController.showToast('Access Denied: You do not have permission to upload PhD documents.', 'danger');
+            return;
+          }
           const allStudents = await VaultDB.getAll('students');
           const phdStudents = allStudents.filter(s => s && (String(s.type || '').toUpperCase() === 'PHD' || String(s.courseName || s.specialization || s.program || '').toUpperCase().includes('PHD')));
 
@@ -8755,6 +8918,10 @@ export class UI {
       };
 
       const openFacultyProfileModal = async (facId) => {
+        if (!Auth.hasPermission('faculty.profile')) {
+          appController.showToast('Access Denied: Faculty Profile permission is disabled for your account.', 'danger');
+          return;
+        }
         const f = allFaculty.find(x => x.facultyId === facId) || await VaultDB.get('faculty', facId);
         if (!f) return;
 
@@ -8805,78 +8972,84 @@ export class UI {
               <div><strong>Joining Date:</strong><br>${escHtml(f.joiningDate || '-')}</div>
             </div>
 
-            <!-- Students Under This Faculty Header + Summary Counters -->
-            <div style="border-top:2px solid var(--border); padding-top:0.9rem;">
-              <div class="flex justify-between align-center flex-wrap gap-2" style="margin-bottom:0.75rem;">
-                <div>
-                  <h4 style="margin:0; font-size:1.02rem; color:var(--primary);">
-                    <i class="fas fa-users"></i> Students Under This Faculty
-                  </h4>
-                  <div class="text-muted" style="font-size:0.78rem;">Verified automatically from PhD supervision, academic assignments, and mapping table (unique students).</div>
+            ${Auth.hasPermission('faculty.assigned_students.view') ? `
+              <!-- Students Under This Faculty Header + Summary Counters -->
+              <div style="border-top:2px solid var(--border); padding-top:0.9rem;">
+                <div class="flex justify-between align-center flex-wrap gap-2" style="margin-bottom:0.75rem;">
+                  <div>
+                    <h4 style="margin:0; font-size:1.02rem; color:var(--primary);">
+                      <i class="fas fa-users"></i> Students Under This Faculty
+                    </h4>
+                    <div class="text-muted" style="font-size:0.78rem;">Verified automatically from PhD supervision, academic assignments, and mapping table (unique students).</div>
+                  </div>
+                  <div class="badge badge-primary" style="font-size:0.86rem; padding:0.4rem 0.75rem;">
+                    Total Students: ${summary.totalCount}
+                  </div>
                 </div>
-                <div class="badge badge-primary" style="font-size:0.86rem; padding:0.4rem 0.75rem;">
-                  Total Students: ${summary.totalCount}
-                </div>
-              </div>
 
-              <div class="dashboard-grid" style="grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:0.65rem; margin-bottom:0.85rem;">
-                <div class="widget-card" style="padding:0.7rem;">
-                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">Total Unique</span><span class="widget-value" style="font-size:1.25rem;">${summary.totalCount}</span></div>
+                <div class="dashboard-grid" style="grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:0.65rem; margin-bottom:0.85rem;">
+                  <div class="widget-card" style="padding:0.7rem;">
+                    <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">Total Unique</span><span class="widget-value" style="font-size:1.25rem;">${summary.totalCount}</span></div>
+                  </div>
+                  <div class="widget-card" style="padding:0.7rem;">
+                    <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">PhD Scholars</span><span class="widget-value" style="font-size:1.25rem;">${summary.phdCount}</span></div>
+                  </div>
+                  <div class="widget-card" style="padding:0.7rem;">
+                    <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">UG Students</span><span class="widget-value" style="font-size:1.25rem;">${summary.ugCount}</span></div>
+                  </div>
+                  <div class="widget-card" style="padding:0.7rem;">
+                    <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">PG Students</span><span class="widget-value" style="font-size:1.25rem;">${summary.pgCount}</span></div>
+                  </div>
                 </div>
-                <div class="widget-card" style="padding:0.7rem;">
-                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">PhD Scholars</span><span class="widget-value" style="font-size:1.25rem;">${summary.phdCount}</span></div>
-                </div>
-                <div class="widget-card" style="padding:0.7rem;">
-                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">UG Students</span><span class="widget-value" style="font-size:1.25rem;">${summary.ugCount}</span></div>
-                </div>
-                <div class="widget-card" style="padding:0.7rem;">
-                  <div class="widget-info"><span class="widget-title" style="font-size:0.74rem;">PG Students</span><span class="widget-value" style="font-size:1.25rem;">${summary.pgCount}</span></div>
-                </div>
-              </div>
 
-              <!-- Search & Filter Controls -->
-              <div class="flex gap-2 flex-wrap align-center" style="background:var(--background); padding:0.7rem; border-radius:var(--radius-sm); margin-bottom:0.75rem;">
-                <div style="flex:2; min-width:190px; position:relative;">
-                  <input type="text" id="fp-stu-search" class="form-control" placeholder="Search by Student Name or Reg No..." style="padding-left:2rem; font-size:0.85rem;">
-                  <i class="fas fa-search" style="position:absolute; left:0.7rem; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
+                <!-- Search & Filter Controls -->
+                <div class="flex gap-2 flex-wrap align-center" style="background:var(--background); padding:0.7rem; border-radius:var(--radius-sm); margin-bottom:0.75rem;">
+                  <div style="flex:2; min-width:190px; position:relative;">
+                    <input type="text" id="fp-stu-search" class="form-control" placeholder="Search by Student Name or Reg No..." style="padding-left:2rem; font-size:0.85rem;">
+                    <i class="fas fa-search" style="position:absolute; left:0.7rem; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
+                  </div>
+                  <select id="fp-stu-cat" class="form-control" style="flex:1; min-width:120px; padding-left:0.65rem; font-size:0.85rem;">
+                    <option value="">All Categories</option>
+                    <option value="PhD">PhD</option>
+                    <option value="PG">PG</option>
+                    <option value="UG">UG</option>
+                  </select>
+                  <select id="fp-stu-assign" class="form-control" style="flex:1; min-width:155px; padding-left:0.65rem; font-size:0.85rem;">
+                    <option value="">All Assignments</option>
+                    <option value="research_supervisor">Research Supervisor</option>
+                    <option value="co_supervisor">Co-Supervisor</option>
+                    <option value="academic_assignment">Academic Assignment</option>
+                  </select>
+                  <select id="fp-stu-status" class="form-control" style="flex:1; min-width:120px; padding-left:0.65rem; font-size:0.85rem;">
+                    <option value="">All Status</option>
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive / Past</option>
+                  </select>
                 </div>
-                <select id="fp-stu-cat" class="form-control" style="flex:1; min-width:120px; padding-left:0.65rem; font-size:0.85rem;">
-                  <option value="">All Categories</option>
-                  <option value="PhD">PhD</option>
-                  <option value="PG">PG</option>
-                  <option value="UG">UG</option>
-                </select>
-                <select id="fp-stu-assign" class="form-control" style="flex:1; min-width:155px; padding-left:0.65rem; font-size:0.85rem;">
-                  <option value="">All Assignments</option>
-                  <option value="research_supervisor">Research Supervisor</option>
-                  <option value="co_supervisor">Co-Supervisor</option>
-                  <option value="academic_assignment">Academic Assignment</option>
-                </select>
-                <select id="fp-stu-status" class="form-control" style="flex:1; min-width:120px; padding-left:0.65rem; font-size:0.85rem;">
-                  <option value="">All Status</option>
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive / Past</option>
-                </select>
-              </div>
 
-              <div class="table-container" style="max-height:340px; overflow-y:auto;">
-                <table class="data-table" style="font-size:0.84rem;">
-                  <thead>
-                    <tr>
-                      <th>Sr. No.</th>
-                      <th>Student Name</th>
-                      <th>Registration Number</th>
-                      <th>Category</th>
-                      <th>Programme</th>
-                      <th>Assignment</th>
-                      <th>Status</th>
-                      <th class="text-right">Profile</th>
-                    </tr>
-                  </thead>
-                  <tbody id="fp-students-tbody"></tbody>
-                </table>
+                <div class="table-container" style="max-height:340px; overflow-y:auto;">
+                  <table class="data-table" style="font-size:0.84rem;">
+                    <thead>
+                      <tr>
+                        <th>Sr. No.</th>
+                        <th>Student Name</th>
+                        <th>Registration Number</th>
+                        <th>Category</th>
+                        <th>Programme</th>
+                        <th>Assignment</th>
+                        <th>Status</th>
+                        <th class="text-right">Profile</th>
+                      </tr>
+                    </thead>
+                    <tbody id="fp-students-tbody"></tbody>
+                  </table>
+                </div>
               </div>
-            </div>
+            ` : `
+              <div style="border-top:2px solid var(--border); padding-top:0.9rem;" class="text-muted">
+                <i class="fas fa-lock"></i> Viewing assigned students under faculty is disabled for your account.
+              </div>
+            `}
           </div>
         `;
 
@@ -9090,7 +9263,10 @@ export class UI {
           btn.onclick = async () => {
             const facId = btn.getAttribute('data-id');
             const f = await VaultDB.get('faculty', facId);
-            const editPermitted = Auth.hasPermission('faculty.docs.upload') || Auth.hasPermission('faculty.edit');
+            const editPermitted = Auth.hasPermission('faculty.docs.upload');
+            const deleteFacDocsPermitted = Auth.hasPermission('faculty.edit') || Auth.hasPermission('faculty.docs.upload');
+            const downloadFacDocsPermitted = Auth.hasPermission('faculty.docs.download');
+            const printFacDocsPermitted = Auth.hasPermission('vault.print');
 
             const docs = f.documents || [];
 
@@ -9131,9 +9307,9 @@ export class UI {
                           <td>
                             <div class="flex gap-1 align-center">
                               <button class="btn btn-secondary btn-sm" onclick="window.viewDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Show"><i class="fas fa-eye"></i></button>
-                              <button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>
-                              <button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>
-                              ${editPermitted ? `<button class="btn btn-danger btn-sm delete-fac-doc" data-id="${d.id}" style="margin-left: 0.5rem;"><i class="fas fa-trash-alt"></i></button>` : ''}
+                              ${printFacDocsPermitted ? `<button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>` : ''}
+                              ${downloadFacDocsPermitted ? `<button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>` : ''}
+                              ${deleteFacDocsPermitted ? `<button class="btn btn-danger btn-sm delete-fac-doc" data-id="${d.id}" style="margin-left: 0.5rem;"><i class="fas fa-trash-alt"></i></button>` : ''}
                             </div>
                           </td>
                         </tr>
@@ -9421,9 +9597,11 @@ export class UI {
                     </div>
                     <div class="flex justify-between align-center gap-1" style="margin-top: auto; border-top: 1px solid var(--border); padding-top: 0.75rem; flex-wrap: wrap;">
                       <div class="flex gap-1 flex-wrap">
-                        <button class="btn btn-primary btn-sm view-faculty-profile" data-id="${f.facultyId}" title="View Faculty Profile & Assigned Students">
-                          <i class="fas fa-id-badge"></i> Profile (${summary.totalCount})
-                        </button>
+                        ${Auth.hasPermission('faculty.profile') ? `
+                          <button class="btn btn-primary btn-sm view-faculty-profile" data-id="${f.facultyId}" title="View Faculty Profile & Assigned Students">
+                            <i class="fas fa-id-badge"></i> Profile (${Auth.hasPermission('faculty.assigned_students.view') ? summary.totalCount : 'View'})
+                          </button>
+                        ` : ''}
                         ${Auth.hasPermission('faculty.docs.download') || Auth.hasPermission('faculty.docs.upload') ? `
                           <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
                             <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
@@ -9525,21 +9703,27 @@ export class UI {
                         <td>${f.qualification || '-'}</td>
                         <td>${f.specialization || '-'}</td>
                         <td class="text-right">
-                          <button type="button" class="badge badge-primary view-faculty-profile" data-id="${f.facultyId}" style="border:none; cursor:pointer; font-size:0.8rem;" title="Click to view students under ${escHtml(f.name)}">
-                            ${summary.totalCount}
-                          </button>
+                          ${Auth.hasPermission('faculty.profile') ? `
+                            <button type="button" class="badge badge-primary view-faculty-profile" data-id="${f.facultyId}" style="border:none; cursor:pointer; font-size:0.8rem;" title="Click to view students under ${escHtml(f.name)}">
+                              ${Auth.hasPermission('faculty.assigned_students.view') ? summary.totalCount : 'Profile'}
+                            </button>
+                          ` : `<span class="badge badge-primary" style="font-size:0.8rem;">${Auth.hasPermission('faculty.assigned_students.view') ? summary.totalCount : '-'}</span>`}
                         </td>
                         <td>${f.mobile || '-'}</td>
                         <td style="font-size: 0.8rem;">${f.email || '-'}</td>
                         <td>${f.joiningDate || '-'}</td>
                         <td>
                           <div class="flex justify-end gap-1">
-                            <button class="btn btn-primary btn-sm view-faculty-profile" data-id="${f.facultyId}" title="View Faculty Profile & Students">
-                              <i class="fas fa-id-badge"></i> Profile
-                            </button>
-                            <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
-                              <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
-                            </button>
+                            ${Auth.hasPermission('faculty.profile') ? `
+                              <button class="btn btn-primary btn-sm view-faculty-profile" data-id="${f.facultyId}" title="View Faculty Profile & Students">
+                                <i class="fas fa-id-badge"></i> Profile
+                              </button>
+                            ` : ''}
+                            ${Auth.hasPermission('faculty.docs.download') || Auth.hasPermission('faculty.docs.upload') ? `
+                              <button class="btn btn-secondary btn-sm manage-faculty-docs" data-id="${f.facultyId}">
+                                <i class="fas fa-file-invoice"></i> Docs (${f.documents ? f.documents.length : 0})
+                              </button>
+                            ` : ''}
                             ${Auth.hasPermission('faculty.edit') ? `
                               <button class="btn btn-secondary btn-sm manage-faculty-assignments" data-id="${f.facultyId}" title="Map Assigned Students">
                                 <i class="fas fa-user-graduate"></i> Map
@@ -9908,13 +10092,16 @@ export class UI {
           btn.onclick = async () => {
             const staffId = btn.getAttribute('data-id');
             const s = await VaultDB.get('staff', staffId);
-            const editPermitted = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.upload');
+            const canUploadStaffDocs = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.upload');
+            const canDeleteStaffDocs = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.delete');
+            const canPrintStaffDocs = Auth.hasPermission('vault.print');
+            const canDownloadStaffDocs = Auth.hasPermission('vault.download');
 
             const docs = s.documents || [];
 
             const bodyHtml = `
               <div class="flex-column gap-3">
-                ${editPermitted ? `
+                ${canUploadStaffDocs ? `
                   <form id="upload-staff-doc-form">
                     <h4 style="margin-bottom:1rem; border-bottom:1px solid var(--border); padding-bottom:0.25rem;">Upload Document</h4>
                     <div class="form-group">
@@ -9949,9 +10136,9 @@ export class UI {
                           <td>
                             <div class="flex gap-1 align-center">
                               <button class="btn btn-secondary btn-sm" onclick="window.viewDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Show"><i class="fas fa-eye"></i></button>
-                              <button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>
-                              <button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>
-                              ${editPermitted ? `<button class="btn btn-danger btn-sm delete-stf-doc" data-id="${d.id}" style="margin-left: 0.5rem;"><i class="fas fa-trash-alt"></i></button>` : ''}
+                              ${canPrintStaffDocs ? `<button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>` : ''}
+                              ${canDownloadStaffDocs ? `<button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>` : ''}
+                              ${canDeleteStaffDocs ? `<button class="btn btn-danger btn-sm delete-stf-doc" data-id="${d.id}" style="margin-left: 0.5rem;"><i class="fas fa-trash-alt"></i></button>` : ''}
                             </div>
                           </td>
                         </tr>
@@ -10043,9 +10230,11 @@ export class UI {
                       <div><strong>Joining Date:</strong> ${s.joiningDate || '-'}</div>
                     </div>
                     <div class="flex justify-between align-center" style="margin-top: auto; border-top: 1px solid var(--border); padding-top: 0.75rem;">
-                      <button class="btn btn-secondary btn-sm manage-staff-docs" data-id="${s.staffId}">
-                        <i class="fas fa-file-invoice"></i> Docs (${s.documents ? s.documents.length : 0})
-                      </button>
+                      ${Auth.hasPermission('staff.profile') || Auth.hasPermission('vault.view') || Auth.hasPermission('vault.download') || Auth.hasPermission('vault.upload') ? `
+                        <button class="btn btn-secondary btn-sm manage-staff-docs" data-id="${s.staffId}">
+                          <i class="fas fa-file-invoice"></i> Docs (${s.documents ? s.documents.length : 0})
+                        </button>
+                      ` : '<span></span>'}
                       ${Auth.hasPermission('staff.edit') || Auth.hasPermission('staff.delete') ? `
                         <div class="flex gap-1">
                           ${Auth.hasPermission('staff.edit') ? `<button class="btn btn-secondary btn-sm edit-staff-btn" data-id="${s.staffId}"><i class="fas fa-edit"></i></button>` : ''}
@@ -10117,9 +10306,11 @@ export class UI {
                         <td>${s.joiningDate || '-'}</td>
                         <td>
                           <div class="flex justify-end gap-1">
-                            <button class="btn btn-secondary btn-sm manage-staff-docs" data-id="${s.staffId}">
-                              <i class="fas fa-file-invoice"></i> Docs (${s.documents ? s.documents.length : 0})
-                            </button>
+                            ${Auth.hasPermission('staff.profile') || Auth.hasPermission('vault.view') || Auth.hasPermission('vault.download') || Auth.hasPermission('vault.upload') ? `
+                              <button class="btn btn-secondary btn-sm manage-staff-docs" data-id="${s.staffId}">
+                                <i class="fas fa-file-invoice"></i> Docs (${s.documents ? s.documents.length : 0})
+                              </button>
+                            ` : ''}
                             ${Auth.hasPermission('staff.edit') ? `
                               <button class="btn btn-secondary btn-sm edit-staff-btn" data-id="${s.staffId}"><i class="fas fa-edit"></i></button>
                             ` : ''}
@@ -10357,13 +10548,16 @@ export class UI {
         btn.onclick = async () => {
           const staffId = btn.getAttribute('data-id');
           const s = await VaultDB.get('staff', staffId);
-          const editPermitted = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.upload');
+          const canUploadStaffDocs = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.upload');
+          const canDeleteStaffDocs = Auth.hasPermission('staff.edit') || Auth.hasPermission('vault.delete');
+          const canPrintStaffDocs = Auth.hasPermission('vault.print');
+          const canDownloadStaffDocs = Auth.hasPermission('vault.download');
 
           const docs = s.documents || [];
 
           const bodyHtml = `
             <div class="flex-column gap-3">
-              ${editPermitted ? `
+              ${canUploadStaffDocs ? `
                 <form id="upload-staff-doc-form">
                   <h4 style="margin-bottom:1rem; border-bottom:1px solid var(--border); padding-bottom:0.25rem;">Upload Document</h4>
                   <div class="form-group">
@@ -10398,9 +10592,9 @@ export class UI {
                         <td>
                           <div class="flex gap-1 align-center">
                              <button class="btn btn-secondary btn-sm" onclick="window.viewDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Show"><i class="fas fa-eye"></i></button>
-                             <button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>
-                             <button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>
-                             ${editPermitted ? `<button class="btn btn-danger btn-sm delete-stf-doc" data-id="${d.id}" style="margin-left: 0.5rem;"><i class="fas fa-trash-alt"></i></button>` : ''}
+                             ${canPrintStaffDocs ? `<button class="btn btn-secondary btn-sm" onclick="window.printDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Print"><i class="fas fa-print"></i></button>` : ''}
+                             ${canDownloadStaffDocs ? `<button class="btn btn-secondary btn-sm" onclick="window.downloadDocument('${d.file.replace(/'/g, "\\'")}', '${d.name.replace(/'/g, "\\'")}')" title="Download"><i class="fas fa-download"></i></button>` : ''}
+                             ${canDeleteStaffDocs ? `<button class="btn btn-danger btn-sm delete-stf-doc" data-id="${d.id}" style="margin-left: 0.5rem;"><i class="fas fa-trash-alt"></i></button>` : ''}
                            </div>
                         </td>
                       </tr>
@@ -10650,6 +10844,10 @@ export class UI {
 
       if (restoreBtn) {
         restoreBtn.onclick = () => {
+          if (!Auth.hasPermission('admin.settings.modify')) {
+            appController.showToast('Access Denied: Modify System Settings permission required.', 'danger');
+            return;
+          }
           const file = fileInput.files[0];
           if (!file) {
             appController.showToast('Please select a valid JSON backup file first.', 'warning');
@@ -10677,6 +10875,10 @@ export class UI {
 
       if (seedResetBtn) {
         seedResetBtn.onclick = async () => {
+          if (!Auth.hasPermission('admin.settings.modify')) {
+            appController.showToast('Access Denied: Modify System Settings permission required.', 'danger');
+            return;
+          }
           if (confirm('Warning: This will clear the entire database and restore the default seeded lists for PhD Scholars, UG/PG Students, Faculty, and Staff. All custom modifications will be lost. Do you wish to continue?')) {
             try {
               appController.showToast('Restoring default seeded lists...', 'info');
@@ -10709,6 +10911,10 @@ export class UI {
 
         if (saveGeminiBtn) {
           saveGeminiBtn.onclick = () => {
+            if (!Auth.hasPermission('admin.settings.modify')) {
+              appController.showToast('Access Denied: Modify System Settings permission required.', 'danger');
+              return;
+            }
             const val = geminiInput.value.trim();
             if (!val) {
               appController.showToast('Please enter a valid API key.', 'warning');
@@ -10723,6 +10929,10 @@ export class UI {
 
         if (clearGeminiBtn) {
           clearGeminiBtn.onclick = () => {
+            if (!Auth.hasPermission('admin.settings.modify')) {
+              appController.showToast('Access Denied: Modify System Settings permission required.', 'danger');
+              return;
+            }
             localStorage.removeItem('gemini_api_key');
             geminiInput.value = '';
             geminiStatus.innerText = '⚠️ Gemini AI Inactive: Add an API key to enable high-precision AI document scanning.';
@@ -12095,6 +12305,10 @@ export class UI {
     const triggerGenBtn = document.getElementById('trigger-gen-and-export');
     if (triggerGenBtn) {
       triggerGenBtn.onclick = async () => {
+        if (!Auth.hasPermission('templates.download')) {
+          appController.showToast('Access Denied: Template download/export permission required.', 'danger');
+          return;
+        }
         const templateId = templatesSelect ? templatesSelect.value : 'system';
         const values = getFormValues();
 
@@ -12355,6 +12569,10 @@ export class UI {
     const triggerBatchBtn = document.getElementById('trigger-batch-compile');
     if (triggerBatchBtn) {
       triggerBatchBtn.onclick = async () => {
+        if (!Auth.hasPermission('templates.download')) {
+          appController.showToast('Access Denied: Template download/export permission required.', 'danger');
+          return;
+        }
         const selectedCbs = document.querySelectorAll('.batch-student-checkbox:checked');
         if (selectedCbs.length === 0) {
           appController.showToast('Please select at least one student for batch generation.', 'warning');
@@ -12507,6 +12725,10 @@ export class UI {
     if (uploadForm) {
       uploadForm.onsubmit = async (e) => {
         e.preventDefault();
+        if (!Auth.hasPermission('templates.upload')) {
+          appController.showToast('Access Denied: Template upload permission required.', 'danger');
+          return;
+        }
         const name = document.getElementById('detail-templ-name').value.trim();
         const fileInput = document.getElementById('detail-templ-file');
         const version = document.getElementById('detail-templ-version').value.trim();
@@ -12563,6 +12785,10 @@ export class UI {
     // Set template as default
     document.querySelectorAll('.set-template-default-btn').forEach(btn => {
       btn.onclick = async () => {
+        if (!Auth.hasPermission('templates.edit')) {
+          appController.showToast('Access Denied: Template edit permission required.', 'danger');
+          return;
+        }
         const tid = btn.getAttribute('data-tid');
         for (const t of typeTemplates) {
           t.isDefault = (t.templateId === tid);
@@ -12576,6 +12802,10 @@ export class UI {
     // Download template design file
     document.querySelectorAll('.download-templ-file-btn').forEach(btn => {
       btn.onclick = async () => {
+        if (!Auth.hasPermission('templates.download')) {
+          appController.showToast('Access Denied: Template download permission required.', 'danger');
+          return;
+        }
         const tid = btn.getAttribute('data-tid');
         const t = await VaultDB.get('templates', tid);
         if (!t) return;
@@ -12592,6 +12822,10 @@ export class UI {
     // Delete template design
     document.querySelectorAll('.delete-templ-btn').forEach(btn => {
       btn.onclick = async () => {
+        if (!Auth.hasPermission('templates.delete')) {
+          appController.showToast('Access Denied: Template delete permission required.', 'danger');
+          return;
+        }
         const tid = btn.getAttribute('data-tid');
         if (confirm('Are you sure you want to permanently delete this master template?')) {
           await VaultDB.delete('templates', tid);
@@ -12604,6 +12838,10 @@ export class UI {
     // Tab History Downloads & Actions
     document.querySelectorAll('.download-history-file-btn').forEach(btn => {
       btn.onclick = async () => {
+        if (!Auth.hasPermission('templates.download')) {
+          appController.showToast('Access Denied: Template download permission required.', 'danger');
+          return;
+        }
         const docId = btn.getAttribute('data-id');
         const record = await VaultDB.get('documents', docId);
         if (!record) return;
@@ -12676,6 +12914,10 @@ export class UI {
 
     document.querySelectorAll('.delete-history-doc-btn').forEach(btn => {
       btn.onclick = async () => {
+        if (!Auth.hasPermission('templates.delete')) {
+          appController.showToast('Access Denied: Template delete permission required.', 'danger');
+          return;
+        }
         const docId = btn.getAttribute('data-id');
         if (confirm('Permanently delete generated document from archives?')) {
           await VaultDB.delete('documents', docId);

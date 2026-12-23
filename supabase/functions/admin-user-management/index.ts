@@ -1,4 +1,4 @@
-import { createClient } from 'npm:@supabase/supabase-js@2';
+﻿import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -17,6 +17,179 @@ const VALID_ROLES = new Set([
 
 const PROTECTED_SUPER_ADMIN_EMAIL = 'saurabhsharma7707@gmail.com';
 
+const PERMISSION_KEYS = [
+  // A. Dashboard Access
+  'dashboard.view', 'dashboard.stats', 'dashboard.reports', 'dashboard.quick_nav',
+  // B. Student Management
+  'students.view', 'students.profile', 'students.add', 'students.edit', 'students.delete',
+  'students.import', 'students.export', 'students.docs.view', 'students.docs.upload', 'students.docs.download', 'students.docs.delete',
+  // C. PhD Scholars Module
+  'phd.view', 'phd.profile', 'phd.add', 'phd.edit', 'phd.delete',
+  'phd.supervisor.view', 'phd.vault.view', 'phd.docs.upload', 'phd.docs.download', 'phd.docs.delete',
+  'phd.marks.view', 'phd.progress.view', 'phd.export',
+  // D. Faculty Management
+  'faculty.view', 'faculty.profile', 'faculty.assigned_students.view', 'faculty.add', 'faculty.edit', 'faculty.delete',
+  'faculty.import', 'faculty.export', 'faculty.docs.upload', 'faculty.docs.download',
+  // E. Staff Management
+  'staff.view', 'staff.profile', 'staff.add', 'staff.edit', 'staff.delete', 'staff.import', 'staff.export',
+  // F. Document Vault
+  'vault.view', 'vault.upload', 'vault.download', 'vault.print', 'vault.delete', 'vault.categories.manage', 'vault.restricted.access',
+  // G. Templates
+  'templates.view', 'templates.download', 'templates.upload', 'templates.edit', 'templates.delete',
+  // H. Reports & Administration
+  'admin.reports.view', 'admin.export.pdf', 'admin.export.excel', 'admin.logs.view',
+  'admin.settings.view', 'admin.settings.modify', 'admin.users.manage', 'admin.permissions.manage',
+] as const;
+
+const WRITE_PERMISSION_KEYS = new Set<string>([
+  'students.add', 'students.edit', 'students.delete', 'students.import',
+  'students.docs.upload', 'students.docs.delete',
+  'phd.add', 'phd.edit', 'phd.delete', 'phd.docs.upload', 'phd.docs.delete',
+  'faculty.add', 'faculty.edit', 'faculty.delete', 'faculty.import', 'faculty.docs.upload',
+  'staff.add', 'staff.edit', 'staff.delete', 'staff.import',
+  'vault.upload', 'vault.delete', 'vault.categories.manage', 'vault.restricted.access',
+  'templates.upload', 'templates.edit', 'templates.delete',
+  'admin.settings.modify', 'admin.users.manage', 'admin.permissions.manage',
+]);
+
+function emptyPermissionsMap(): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const key of PERMISSION_KEYS) {
+    out[key] = false;
+  }
+  return out;
+}
+
+function getPresetPermissions(preset: string): Record<string, boolean> {
+  const out = emptyPermissionsMap();
+  if (preset === 'super_admin') {
+    for (const key of PERMISSION_KEYS) out[key] = true;
+    return out;
+  }
+  if (preset === 'dept_admin') {
+    for (const key of PERMISSION_KEYS) {
+      out[key] = !['vault.restricted.access', 'admin.logs.view', 'admin.permissions.manage'].includes(key);
+    }
+    return out;
+  }
+  if (preset === 'read_only') {
+    for (const key of PERMISSION_KEYS) {
+      out[key] = !WRITE_PERMISSION_KEYS.has(key) && key !== 'admin.logs.view' && key !== 'admin.settings.view';
+    }
+    return out;
+  }
+  if (preset === 'faculty') {
+    const enabled = [
+      'dashboard.view', 'dashboard.stats', 'dashboard.reports', 'dashboard.quick_nav',
+      'students.view', 'students.profile', 'students.export', 'students.docs.view', 'students.docs.download',
+      'phd.view', 'phd.profile', 'phd.supervisor.view', 'phd.vault.view', 'phd.docs.download',
+      'phd.marks.view', 'phd.progress.view', 'phd.export',
+      'faculty.view', 'faculty.profile', 'faculty.assigned_students.view', 'faculty.docs.download',
+      'staff.view', 'staff.profile',
+      'vault.view', 'vault.upload', 'vault.download', 'vault.print',
+      'templates.view', 'templates.download',
+      'admin.reports.view', 'admin.export.pdf', 'admin.export.excel',
+    ];
+    for (const k of enabled) out[k] = true;
+    return out;
+  }
+  if (preset === 'staff') {
+    const enabled = [
+      'dashboard.view', 'dashboard.stats', 'dashboard.reports', 'dashboard.quick_nav',
+      'students.view', 'students.profile', 'students.export', 'students.docs.view', 'students.docs.download',
+      'phd.view', 'phd.profile', 'phd.supervisor.view', 'phd.vault.view', 'phd.docs.download',
+      'phd.marks.view', 'phd.progress.view', 'phd.export',
+      'faculty.view', 'faculty.profile', 'faculty.assigned_students.view', 'faculty.export', 'faculty.docs.download',
+      'staff.view', 'staff.profile', 'staff.export',
+      'vault.view', 'vault.upload', 'vault.download', 'vault.print',
+      'templates.view', 'templates.download',
+      'admin.reports.view', 'admin.export.pdf', 'admin.export.excel',
+    ];
+    for (const k of enabled) out[k] = true;
+    return out;
+  }
+  if (preset === 'student') {
+    for (const k of ['students.profile', 'students.docs.view', 'students.docs.download', 'vault.download', 'vault.print']) {
+      out[k] = true;
+    }
+    return out;
+  }
+  return out;
+}
+
+function resolveEffectivePermissions(profile: Record<string, any> | null | undefined): Record<string, boolean> {
+  const role = cleanStr(profile?.role || 'read_only');
+  if (role === 'super_admin') {
+    return getPresetPermissions('super_admin');
+  }
+  const base = getPresetPermissions(role);
+  const raw = profile?.permissions && typeof profile.permissions === 'object' ? profile.permissions : {};
+  const merged = emptyPermissionsMap();
+  for (const key of PERMISSION_KEYS) {
+    const val = Object.prototype.hasOwnProperty.call(raw, key) ? Boolean(raw[key]) : Boolean(base[key]);
+    merged[key] = role === 'read_only' && WRITE_PERMISSION_KEYS.has(key) ? false : val;
+  }
+  return merged;
+}
+
+function sanitizePermissionsAssignment(params: {
+  targetRole: string;
+  targetEmail?: string;
+  requestedPreset?: string;
+  requestedPermissions?: Record<string, unknown> | null;
+  caller: Record<string, any>;
+}): { ok: true; preset: string; permissions: Record<string, boolean>; hasCustom: boolean } | { ok: false; error: string; status: number } {
+  const isCallerSuperAdmin = params.caller.role === 'super_admin';
+  const callerEffective = resolveEffectivePermissions(params.caller);
+  const targetEmailLower = String(params.targetEmail || '').toLowerCase();
+
+  if (targetEmailLower === PROTECTED_SUPER_ADMIN_EMAIL || params.targetRole === 'super_admin') {
+    if (!isCallerSuperAdmin) {
+      return { ok: false, error: 'Forbidden: Only Super Admin can manage Super Admin permissions.', status: 403 };
+    }
+    return { ok: true, preset: 'super_admin', permissions: getPresetPermissions('super_admin'), hasCustom: false };
+  }
+
+  const presetCandidate = cleanStr(params.requestedPreset || params.targetRole);
+  const validPresets = new Set(['super_admin', 'dept_admin', 'faculty', 'staff', 'read_only', 'student', 'custom']);
+  const preset = validPresets.has(presetCandidate) ? presetCandidate : 'custom';
+
+  const base = preset === 'custom'
+    ? getPresetPermissions(params.targetRole)
+    : getPresetPermissions(preset);
+
+  const incoming = params.requestedPermissions && typeof params.requestedPermissions === 'object'
+    ? params.requestedPermissions
+    : null;
+
+  const finalPerms = emptyPermissionsMap();
+  for (const key of PERMISSION_KEYS) {
+    let enabled = incoming && Object.prototype.hasOwnProperty.call(incoming, key)
+      ? Boolean(incoming[key])
+      : Boolean(base[key]);
+
+    if (params.targetRole === 'read_only' && WRITE_PERMISSION_KEYS.has(key)) {
+      enabled = false;
+    }
+
+    if (enabled && !isCallerSuperAdmin && !callerEffective[key]) {
+      return {
+        ok: false,
+        error: `Forbidden: You cannot grant permission "${key}" higher than your own authority.`,
+        status: 403,
+      };
+    }
+
+    finalPerms[key] = enabled;
+  }
+
+  const roleDefaults = getPresetPermissions(params.targetRole);
+  const differsFromRoleDefault = PERMISSION_KEYS.some((k) => Boolean(finalPerms[k]) !== Boolean(roleDefaults[k]));
+  const hasCustom = preset === 'custom' || differsFromRoleDefault;
+
+  return { ok: true, preset, permissions: finalPerms, hasCustom };
+}
+
 const PROFILE_COLUMNS = [
   'id',
   'email',
@@ -34,6 +207,12 @@ const PROFILE_COLUMNS = [
   'qualification',
   'faculty_type',
   'specialization',
+  'permission_preset',
+  'permissions',
+  'has_custom_permissions',
+  'permissions_updated_at',
+  'permissions_updated_by',
+  'permissions_updated_by_name',
   'invited_at',
   'last_password_reset_at',
   'created_by',
@@ -113,11 +292,52 @@ async function authenticateCaller(req: Request, adminClient: ReturnType<typeof c
     return { error: jsonResponse({ error: 'Caller account is inactive.' }, 403) };
   }
 
-  if (!['super_admin', 'dept_admin'].includes(callerProfile.role)) {
+  if (['read_only', 'student'].includes(callerProfile.role)) {
     return { error: jsonResponse({ error: 'Forbidden: Administrative privileges required.' }, 403) };
   }
 
-  return { caller: callerProfile };
+  const callerPerms = resolveEffectivePermissions(callerProfile);
+  if (callerProfile.role !== 'super_admin' && !callerPerms['admin.users.manage'] && !callerPerms['admin.permissions.manage']) {
+    return { error: jsonResponse({ error: 'Forbidden: Administrative user/permission access required.' }, 403) };
+  }
+
+  return { caller: callerProfile, callerPerms };
+}
+
+async function writePermissionAuditLog(
+  adminClient: ReturnType<typeof createClient>,
+  params: {
+    caller: Record<string, any>;
+    target: Record<string, any>;
+    action: string;
+    previousPreset: string | null;
+    newPreset: string | null;
+    previousPermissions: Record<string, boolean>;
+    newPermissions: Record<string, boolean>;
+    summary: string;
+  },
+) {
+  try {
+    const { error } = await adminClient.from('permission_audit_logs').insert({
+      admin_user_id: params.caller.id,
+      admin_username: params.caller.username || params.caller.email || '',
+      admin_name: params.caller.full_name || params.caller.username || params.caller.email || '',
+      target_user_id: params.target.id,
+      target_username: params.target.username || params.target.email || '',
+      target_name: params.target.full_name || params.target.username || params.target.email || '',
+      action: params.action,
+      previous_preset: params.previousPreset,
+      new_preset: params.newPreset,
+      previous_permissions: params.previousPermissions,
+      new_permissions: params.newPermissions,
+      summary: params.summary,
+    });
+    if (error) {
+      console.warn('Permission audit log write skipped:', error.message);
+    }
+  } catch (err) {
+    console.warn('Permission audit log write skipped:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 async function writeAuditLog(
@@ -251,7 +471,10 @@ Deno.serve(async (req: Request) => {
       return authResult.error;
     }
     const caller = authResult.caller;
+    const callerPerms = authResult.callerPerms;
     const isSuperAdmin = caller.role === 'super_admin';
+    const canManageUsers = isSuperAdmin || Boolean(callerPerms['admin.users.manage']);
+    const canManagePermissions = isSuperAdmin || Boolean(callerPerms['admin.permissions.manage']);
 
     const body = await req.json().catch(() => ({}));
     const action = cleanStr(body?.action);
@@ -275,6 +498,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'create_user') {
+      if (!canManageUsers) {
+        return jsonResponse({ error: 'Forbidden: You do not have permission to create user accounts.' }, 403);
+      }
       const p = body?.payload ?? body ?? {};
       const role = cleanStr(p.role);
       if (!VALID_ROLES.has(role)) {
@@ -544,6 +770,23 @@ Deno.serve(async (req: Request) => {
         }
       }
 
+      // Validate optional initial user-wise permission configuration before creating Auth user
+      const hasExplicitPermConfig = Boolean(p.permissionPreset || (p.permissions && typeof p.permissions === 'object'));
+      if (hasExplicitPermConfig && !canManagePermissions) {
+        return jsonResponse({ error: 'Forbidden: You do not have permission to configure custom user permissions.' }, 403);
+      }
+      const permResolution = sanitizePermissionsAssignment({
+        targetRole: role,
+        targetEmail: officialEmail,
+        requestedPreset: p.permissionPreset ? cleanStr(p.permissionPreset) : role,
+        requestedPermissions: (p.permissions && typeof p.permissions === 'object') ? p.permissions : null,
+        caller,
+      });
+      if (!permResolution.ok) {
+        await rollbackInsertedDirectoryRecord();
+        return jsonResponse({ error: permResolution.error }, permResolution.status);
+      }
+
       // Create Supabase Auth user cleanly via Admin API.
       let createdUserId = '';
       const nowIso = new Date().toISOString();
@@ -601,6 +844,12 @@ Deno.serve(async (req: Request) => {
           qualification,
           faculty_type: facultyType,
           specialization,
+          permission_preset: permResolution.preset,
+          permissions: permResolution.permissions,
+          has_custom_permissions: permResolution.hasCustom,
+          permissions_updated_at: nowIso,
+          permissions_updated_by: caller.id,
+          permissions_updated_by_name: caller.full_name || caller.username || caller.email || '',
           invited_at: setupMode === 'invite' ? nowIso : null,
           created_by: caller.id,
           updated_at: nowIso,
@@ -653,8 +902,19 @@ Deno.serve(async (req: Request) => {
         adminClient,
         caller,
         'CREATE_USER',
-        `Created ${role.toUpperCase()} account for ${fullName} (Username: ${canonicalUsername}, Email: ${officialEmail}, Mode: ${setupMode})`,
+        `Created ${role.toUpperCase()} account for ${fullName} (Username: ${canonicalUsername}, Email: ${officialEmail}, Mode: ${setupMode}, Preset: ${permResolution.preset})`,
       );
+
+      await writePermissionAuditLog(adminClient, {
+        caller,
+        target: savedProfile,
+        action: 'CONFIGURE_PERMISSIONS',
+        previousPreset: null,
+        newPreset: permResolution.preset,
+        previousPermissions: {},
+        newPermissions: permResolution.permissions,
+        summary: `Initial permissions configured on account creation (Preset: ${permResolution.preset}, Custom: ${permResolution.hasCustom ? 'Yes' : 'No'}).`,
+      });
 
       return jsonResponse({
         user: savedProfile,
@@ -665,6 +925,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'update_user') {
+      if (!canManageUsers) {
+        return jsonResponse({ error: 'Forbidden: You do not have permission to edit user accounts.' }, 403);
+      }
       const p = body?.payload ?? body ?? {};
       const targetUserId = cleanStr(p.userId ?? p.id);
       if (!targetUserId) {
@@ -855,6 +1118,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'toggle_status') {
+      if (!canManageUsers) {
+        return jsonResponse({ error: 'Forbidden: You do not have permission to change account status.' }, 403);
+      }
       const targetUserId = cleanStr(body?.userId);
       if (!targetUserId) {
         return jsonResponse({ error: 'User ID is required.' }, 400);
@@ -915,6 +1181,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'send_invite' || action === 'send_password_reset') {
+      if (!canManageUsers) {
+        return jsonResponse({ error: 'Forbidden: You do not have permission to send account invitations or password resets.' }, 403);
+      }
       const targetUserId = cleanStr(body?.userId);
       const redirectTo = cleanOptional(body?.redirectTo);
       if (!targetUserId) {
@@ -995,6 +1264,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'set_password') {
+      if (!canManageUsers) {
+        return jsonResponse({ error: 'Forbidden: You do not have permission to set user passwords.' }, 403);
+      }
       const targetUserId = cleanStr(body?.userId);
       const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
       if (!targetUserId || newPassword.length < 6) {
@@ -1077,6 +1349,164 @@ Deno.serve(async (req: Request) => {
       );
 
       return jsonResponse({ message: 'User login account deleted cleanly. Departmental directory records remain preserved.' });
+    }
+
+    if (action === 'list_permission_history') {
+      if (!canManagePermissions) {
+        return jsonResponse({ error: 'Forbidden: Only authorized administrators can view permission audit history.' }, 403);
+      }
+      const targetUserId = cleanStr(body?.userId);
+      const limitVal = Math.min(Math.max(Number(body?.limit || 100), 1), 250);
+      let q = adminClient
+        .from('permission_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limitVal);
+      if (targetUserId) {
+        q = q.eq('target_user_id', targetUserId);
+      }
+      const { data: history, error: histErr } = await q;
+      if (histErr) {
+        return jsonResponse({ error: histErr.message }, 500);
+      }
+      return jsonResponse({ history: history ?? [] });
+    }
+
+    if (['update_permissions', 'apply_preset', 'copy_permissions', 'reset_permissions', 'revoke_permissions'].includes(action)) {
+      if (!canManagePermissions) {
+        return jsonResponse({ error: 'Forbidden: Only authorized administrators can modify user permissions.' }, 403);
+      }
+      const p = body?.payload ?? body ?? {};
+      const targetUserId = cleanStr(p.userId ?? p.targetUserId);
+      if (!targetUserId) {
+        return jsonResponse({ error: 'Target user ID is required.' }, 400);
+      }
+
+      const { data: target, error: targetErr } = await adminClient
+        .from('profiles')
+        .select(PROFILE_COLUMNS)
+        .eq('id', targetUserId)
+        .maybeSingle();
+
+      if (targetErr || !target) {
+        return jsonResponse({ error: 'Target user account not found.' }, 404);
+      }
+
+      if (String(target.email || '').toLowerCase() === PROTECTED_SUPER_ADMIN_EMAIL && action !== 'reset_permissions') {
+        return jsonResponse({ error: 'Primary Super Admin always retains full system permissions and cannot be restricted.' }, 400);
+      }
+      if (!isSuperAdmin && (target.role === 'super_admin' || target.role === 'dept_admin')) {
+        return jsonResponse({ error: 'Forbidden: Department Admin cannot modify permissions of Super Admin or Department Admin accounts.' }, 403);
+      }
+      if (target.id === caller.id && !isSuperAdmin) {
+        return jsonResponse({ error: 'Forbidden: You cannot modify your own permissions.' }, 403);
+      }
+
+      const prevPreset = cleanStr(target.permission_preset || target.role);
+      const prevPerms = resolveEffectivePermissions(target);
+
+      let nextPreset = cleanStr(p.preset || p.permissionPreset || target.permission_preset || target.role);
+      let requestedPerms: Record<string, unknown> | null = (p.permissions && typeof p.permissions === 'object') ? p.permissions : null;
+      let auditAction = 'UPDATE_PERMISSIONS';
+      let summaryText = '';
+
+      if (action === 'apply_preset') {
+        nextPreset = cleanStr(p.preset || p.permissionPreset);
+        requestedPerms = getPresetPermissions(nextPreset === 'custom' ? target.role : nextPreset);
+        auditAction = 'APPLY_PRESET';
+        summaryText = `Applied preset "${nextPreset}"`;
+      } else if (action === 'copy_permissions') {
+        const sourceUserId = cleanStr(p.sourceUserId);
+        if (!sourceUserId) {
+          return jsonResponse({ error: 'Source user ID is required to copy permissions.' }, 400);
+        }
+        const { data: sourceUser } = await adminClient
+          .from('profiles')
+          .select(PROFILE_COLUMNS)
+          .eq('id', sourceUserId)
+          .maybeSingle();
+        if (!sourceUser) {
+          return jsonResponse({ error: 'Source user account not found.' }, 404);
+        }
+        nextPreset = 'custom';
+        requestedPerms = resolveEffectivePermissions(sourceUser);
+        auditAction = 'COPY_PERMISSIONS';
+        summaryText = `Copied permissions from ${sourceUser.full_name} (${sourceUser.username || sourceUser.email})`;
+      } else if (action === 'reset_permissions') {
+        nextPreset = target.role;
+        requestedPerms = getPresetPermissions(target.role);
+        auditAction = 'RESET_DEFAULT_PERMISSIONS';
+        summaryText = `Reset permissions to role default (${target.role})`;
+      } else if (action === 'revoke_permissions') {
+        nextPreset = 'custom';
+        requestedPerms = emptyPermissionsMap();
+        auditAction = 'REVOKE_CUSTOM_PERMISSIONS';
+        summaryText = 'Revoked all custom/write/module permissions';
+      } else {
+        auditAction = 'UPDATE_PERMISSIONS';
+        summaryText = `Updated individual permissions (Preset: ${nextPreset})`;
+      }
+
+      const resolved = sanitizePermissionsAssignment({
+        targetRole: target.role,
+        targetEmail: target.email,
+        requestedPreset: nextPreset,
+        requestedPermissions: requestedPerms,
+        caller,
+      });
+
+      if (!resolved.ok) {
+        return jsonResponse({ error: resolved.error }, resolved.status);
+      }
+
+      const hasCustomFlag = action === 'reset_permissions'
+        ? false
+        : (action === 'revoke_permissions' ? true : resolved.hasCustom);
+      const nowIso = new Date().toISOString();
+      const adminDisplayName = caller.full_name || caller.username || caller.email || '';
+
+      const { data: updatedUser, error: updErr } = await adminClient
+        .from('profiles')
+        .update({
+          permission_preset: resolved.preset,
+          permissions: resolved.permissions,
+          has_custom_permissions: hasCustomFlag,
+          permissions_updated_at: nowIso,
+          permissions_updated_by: caller.id,
+          permissions_updated_by_name: adminDisplayName,
+          updated_at: nowIso,
+        })
+        .eq('id', target.id)
+        .select(PROFILE_COLUMNS)
+        .single();
+
+      if (updErr) {
+        return jsonResponse({ error: updErr.message }, 500);
+      }
+
+      const enabledCount = PERMISSION_KEYS.filter((k) => Boolean(resolved.permissions[k])).length;
+      await writePermissionAuditLog(adminClient, {
+        caller,
+        target,
+        action: auditAction,
+        previousPreset: prevPreset,
+        newPreset: resolved.preset,
+        previousPermissions: prevPerms,
+        newPermissions: resolved.permissions,
+        summary: `${summaryText} (${enabledCount}/${PERMISSION_KEYS.length} enabled).`,
+      });
+
+      await writeAuditLog(
+        adminClient,
+        caller,
+        auditAction,
+        `${summaryText} for ${target.full_name} (${target.username || target.email})`,
+      );
+
+      return jsonResponse({
+        user: updatedUser,
+        message: `${summaryText} for ${target.full_name}.`,
+      });
     }
 
     return jsonResponse({ error: `Unsupported action: ${action}` }, 400);

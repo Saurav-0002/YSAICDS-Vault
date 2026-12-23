@@ -8,6 +8,7 @@ import edu.shoolini.ysaicds.vault.core.model.DirectoryStudentRef
 import edu.shoolini.ysaicds.vault.core.model.FacultyRecord
 import edu.shoolini.ysaicds.vault.core.model.FullActivityLogRecord
 import edu.shoolini.ysaicds.vault.core.model.GlobalSearchKind
+import edu.shoolini.ysaicds.vault.core.model.PermissionCatalog
 import edu.shoolini.ysaicds.vault.core.model.UserSession
 import edu.shoolini.ysaicds.vault.data.repository.ActivityLogsLoadResult
 import edu.shoolini.ysaicds.vault.data.repository.DirectoryBytesResult
@@ -85,6 +86,50 @@ class OperationsViewModelTest {
         vm.openActivityLogsSheet(superAdmin)
         advanceUntilIdle()
         assertEquals(1, vm.uiState.value.filteredActivityLogs.size)
+    }
+
+    @Test
+    fun `notice mutations enforce admin_settings_modify granular permission across roles`() = runTest {
+        val repo = FakeOpsRepo()
+        val vm = OperationsViewModel(repo)
+        val staffAllowed = UserSession(
+            userId = "st-set",
+            email = "st-set@shoolini.edu",
+            fullName = "Staff With Settings Perm",
+            role = AppRole.STAFF,
+            status = "active",
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.STAFF,
+                mapOf("admin.settings.modify" to true)
+            )
+        )
+        val deptAdminDenied = UserSession(
+            userId = "da-nop",
+            email = "da-nop@shoolini.edu",
+            fullName = "Dept Admin Without Settings Perm",
+            role = AppRole.DEPT_ADMIN,
+            status = "active",
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.DEPT_ADMIN,
+                mapOf("admin.settings.modify" to false)
+            )
+        )
+
+        vm.loadNoticesAndDeadlines(staffAllowed)
+        advanceUntilIdle()
+        vm.createOrUpdateNotice(null, "Allowed Notice", "Body", "General", "", staffAllowed)
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.notices.size)
+
+        vm.createOrUpdateNotice(null, "Blocked Notice", "Body", "General", "", deptAdminDenied)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.actionMessage?.contains("Access denied") == true)
+        assertEquals(2, vm.uiState.value.notices.size)
+
+        vm.deleteNotice(vm.uiState.value.notices.first(), deptAdminDenied)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.actionMessage?.contains("Access denied") == true)
+        assertEquals(2, vm.uiState.value.notices.size)
     }
 
     private class FakeOpsRepo : OperationsRepository {

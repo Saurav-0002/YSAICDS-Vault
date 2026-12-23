@@ -1,5 +1,5 @@
 import { VaultDB } from './db.js?v=49';
-import { Auth } from './auth.js?v=47';
+import { Auth } from './auth.js?v=48';
 import {
   PERMISSION_PRESETS,
   PERMISSION_KEYS,
@@ -8,7 +8,7 @@ import {
   getPresetLabel,
   renderPermissionConfiguratorHtml,
   bindPermissionConfigurator
-} from './permissions.js?v=1';
+} from './permissions.js?v=2';
 
 const ROLE_LABELS = {
   super_admin: 'Super Admin',

@@ -359,7 +359,7 @@ fun SettingsScreen(
             }
         }
 
-        if (session.role.canEditDepartmentSettings) {
+        if (session.canModifySettings) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

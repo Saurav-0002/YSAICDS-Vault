@@ -478,7 +478,17 @@ class PhdManagementViewModel(
         }
     }
 
-    fun openDocument(fileName: String, fileRefOrBase64: String, forPrint: Boolean = false) {
+    fun openDocument(fileName: String, fileRefOrBase64: String, forPrint: Boolean = false, session: UserSession? = null) {
+        if (session != null) {
+            if (forPrint && !session.canPrintVaultDocs) {
+                _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to print PhD documents.") }
+                return
+            }
+            if (!forPrint && !session.canDownloadPhdDocs) {
+                _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to download PhD documents.") }
+                return
+            }
+        }
         if (fileRefOrBase64.isBlank()) {
             _uiState.update { it.copy(actionMessage = "No document file attached.") }
             return

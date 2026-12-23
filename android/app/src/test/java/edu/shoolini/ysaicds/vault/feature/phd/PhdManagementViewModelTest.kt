@@ -1,6 +1,7 @@
 package edu.shoolini.ysaicds.vault.feature.phd
 
 import edu.shoolini.ysaicds.vault.core.model.AppRole
+import edu.shoolini.ysaicds.vault.core.model.PermissionCatalog
 import edu.shoolini.ysaicds.vault.core.model.PhdListTab
 import edu.shoolini.ysaicds.vault.core.model.PhdProgressReport
 import edu.shoolini.ysaicds.vault.core.model.PhdScholarRecord
@@ -92,6 +93,44 @@ class PhdManagementViewModelTest {
 
         vm.openDocument("test.pdf", "sb://ysaicds-vault-documents/test.pdf")
         assertEquals("test.pdf", vm.uiState.value.openedDocument?.fileName)
+    }
+
+    @Test
+    fun `openDocument enforces phd_docs_download and vault_print permissions`() = runTest {
+        val scholar = PhdScholarRecord(regNo = "DF20234085", name = "Anitya Gupta")
+        val vm = PhdManagementViewModel(FakePhdRepository(seed = listOf(scholar)))
+
+        val noDownload = sessionFor(AppRole.FACULTY).copy(
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.FACULTY,
+                mapOf("phd.docs.download" to false, "vault.print" to true)
+            )
+        )
+        vm.openDocument("test.pdf", "sb://ysaicds-vault-documents/test.pdf", forPrint = false, session = noDownload)
+        assertNull(vm.uiState.value.openedDocument)
+        assertTrue(vm.uiState.value.actionMessage?.contains("Access denied") == true)
+
+        val noPrint = sessionFor(AppRole.FACULTY).copy(
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.FACULTY,
+                mapOf("phd.docs.download" to true, "vault.print" to false)
+            )
+        )
+        vm.openDocument("test.pdf", "sb://ysaicds-vault-documents/test.pdf", forPrint = true, session = noPrint)
+        assertNull(vm.uiState.value.printDocument)
+        assertTrue(vm.uiState.value.actionMessage?.contains("Access denied") == true)
+
+        val allowed = sessionFor(AppRole.FACULTY).copy(
+            permissions = PermissionCatalog.resolveEffectivePermissions(
+                AppRole.FACULTY,
+                mapOf("phd.docs.download" to true, "vault.print" to true)
+            )
+        )
+        vm.openDocument("test.pdf", "sb://ysaicds-vault-documents/test.pdf", forPrint = false, session = allowed)
+        assertEquals("test.pdf", vm.uiState.value.openedDocument?.fileName)
+
+        vm.openDocument("test.pdf", "sb://ysaicds-vault-documents/test.pdf", forPrint = true, session = allowed)
+        assertEquals("test.pdf", vm.uiState.value.printDocument?.fileName)
     }
 
     @Test

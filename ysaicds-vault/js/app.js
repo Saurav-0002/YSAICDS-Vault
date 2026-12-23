@@ -1,8 +1,8 @@
 // YSAICDS Vault - Application Controller & Router
 import { VaultDB } from './db.js?v=49';
-import { Auth } from './auth.js?v=47';
-import { UI } from './ui.js?v=51';
-import { openForgotPasswordModal, openChangePasswordModal, openAboutAppModal } from './user-management.js?v=4';
+import { Auth } from './auth.js?v=48';
+import { UI } from './ui.js?v=52';
+import { openForgotPasswordModal, openChangePasswordModal, openAboutAppModal } from './user-management.js?v=5';
 
 class App {
   constructor() {
@@ -163,7 +163,7 @@ class App {
     } else if (viewName === 'phd_students') {
       hasAccess = Auth.hasPermission('phd.view');
     } else if (viewName.startsWith('phd_profile_')) {
-      hasAccess = Auth.hasPermission('phd.profile') || Auth.hasPermission('phd.view');
+      hasAccess = Auth.hasPermission('phd.profile');
     } else if (viewName === 'faculty') {
       hasAccess = Auth.hasPermission('faculty.view') || Auth.hasPermission('faculty.profile');
     } else if (viewName === 'staff') {
@@ -178,6 +178,14 @@ class App {
       hasAccess = Auth.hasPermission('admin.logs.view');
     } else if (viewName === 'admin_backups') {
       hasAccess = Auth.hasPermission('admin.settings.view') || Auth.hasPermission('admin.settings.modify');
+    } else if (viewName === 'global_search') {
+      hasAccess = !Auth.hasPermission('is_student_only') && (
+        Auth.hasPermission('students.view') ||
+        Auth.hasPermission('phd.view') ||
+        Auth.hasPermission('faculty.view') ||
+        Auth.hasPermission('staff.view') ||
+        Auth.hasPermission('vault.view')
+      );
     }
 
     if (!hasAccess) {
@@ -187,11 +195,12 @@ class App {
         ['ug_students', Auth.hasPermission('students.view')],
         ['pg_students', Auth.hasPermission('students.view')],
         ['phd_students', Auth.hasPermission('phd.view')],
-        ['faculty', Auth.hasPermission('faculty.view')],
-        ['staff', Auth.hasPermission('staff.view')],
+        ['faculty', Auth.hasPermission('faculty.view') || Auth.hasPermission('faculty.profile')],
+        ['staff', Auth.hasPermission('staff.view') || Auth.hasPermission('staff.profile')],
         ['documents', Auth.hasPermission('vault.view')],
         ['templates', Auth.hasPermission('templates.view')],
         ['admin_users', Auth.hasPermission('admin.users.manage') || Auth.hasPermission('admin.permissions.manage')],
+        ['admin_backups', Auth.hasPermission('admin.settings.view') || Auth.hasPermission('admin.settings.modify')],
       ];
       const nextAuthorized = fallbackOrder.find(([name, ok]) => ok && name !== viewName);
       this.showToast('Access Denied: You do not have permission to view this section.', 'danger');

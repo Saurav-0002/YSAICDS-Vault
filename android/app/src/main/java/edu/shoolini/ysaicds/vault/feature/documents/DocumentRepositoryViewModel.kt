@@ -198,7 +198,17 @@ class DocumentRepositoryViewModel(
         }
     }
 
-    fun openDocument(doc: VaultDocumentRecord, forPrint: Boolean = false) {
+    fun openDocument(doc: VaultDocumentRecord, forPrint: Boolean = false, session: UserSession? = null) {
+        if (session != null) {
+            if (forPrint && !session.canPrintVaultDocs) {
+                _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to print Vault documents.") }
+                return
+            }
+            if (!forPrint && !session.canDownloadVaultDocs) {
+                _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to download Vault documents.") }
+                return
+            }
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isFileBusy = true) }
             when (val res = repository.downloadDocumentBytes(doc)) {
@@ -227,7 +237,11 @@ class DocumentRepositoryViewModel(
         }
     }
 
-    fun generateSignedUrl(doc: VaultDocumentRecord) {
+    fun generateSignedUrl(doc: VaultDocumentRecord, session: UserSession? = null) {
+        if (session != null && !session.canDownloadVaultDocs) {
+            _uiState.update { it.copy(actionMessage = "Access denied: Your account does not have permission to download Vault documents.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isFileBusy = true) }
             when (val res = repository.createSignedUrl(doc)) {

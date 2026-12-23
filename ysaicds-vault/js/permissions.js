@@ -239,7 +239,7 @@ const LEGACY_PERMISSION_MAP = {
   upload_documents: ['vault.upload', 'phd.docs.upload', 'students.docs.upload', 'faculty.docs.upload', 'templates.upload'],
   download_documents: ['vault.download', 'phd.docs.download', 'students.docs.download', 'faculty.docs.download', 'templates.download'],
   view_notices: ['templates.view', 'templates.download'],
-  issue_noc: ['templates.download', 'templates.edit'],
+  issue_noc: ['students.edit', 'students.docs.upload'],
   manage_system_users: ['admin.users.manage'],
   manage_department_users: ['admin.users.manage', 'admin.permissions.manage'],
   manage_permissions: ['admin.permissions.manage'],

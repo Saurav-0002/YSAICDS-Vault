@@ -1,7 +1,7 @@
 // YSAICDS Vault - Authentication & RBAC Engine (Supabase Auth + public.profiles)
 import { VaultDB } from './db.js?v=49';
 import { ensureSupabaseClient, callEdgeFunction } from './supabase.js?v=2';
-import { resolveEffectivePermissions, evaluatePermission, summarizePermissions } from './permissions.js?v=1';
+import { resolveEffectivePermissions, evaluatePermission, summarizePermissions } from './permissions.js?v=2';
 
 const LEGACY_SESSION_KEY = 'ysaicds_session';
 const LAST_ACTIVE_STORAGE_KEY = 'ysaicds_last_active_at';
